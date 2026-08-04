@@ -1,0 +1,73 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<style>
+body { background: #111827; color: white; font-family: sans-serif; padding: 50px; display: flex; gap: 60px; justify-content: center; }
+.icon-container { display: flex; flex-direction: column; align-items: center; gap: 20px; }
+.label { font-size: 24px; font-weight: bold; }
+
+/* Manhole: Circle */
+.icon-manhole {
+    width: 40px; height: 40px;
+    background: #64748b;
+    border: 3px solid #cbd5e1;
+    border-radius: 50%;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.6);
+}
+
+/* Handhole: Square */
+.icon-handhole {
+    width: 40px; height: 40px;
+    background: #64748b;
+    border: 3px solid #cbd5e1;
+    border-radius: 4px;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.6);
+}
+
+/* Transformer: Triangle */
+.icon-transformer {
+    width: 0; height: 0;
+    border-left: 22px solid transparent;
+    border-right: 22px solid transparent;
+    border-bottom: 40px solid #10b981;
+    filter: drop-shadow(0 4px 8px rgba(0,0,0,0.6));
+    /* adding a small border effect using pseudo element isn't easy on pure borders, 
+       but we can just use the flat green triangle with shadow */
+}
+
+/* Utility Pole: Long rectangle with yellow/black stripes */
+.icon-pole {
+    width: 16px; height: 48px;
+    background: repeating-linear-gradient(
+        -45deg,
+        #facc15,
+        #facc15 8px,
+        #000000 8px,
+        #000000 16px
+    );
+    border: 2px solid white;
+    border-radius: 2px;
+    box-shadow: 0 4px 8px rgba(0,0,0,0.6);
+}
+</style>
+</head>
+<body>
+    <div class="icon-container">
+        <div class="icon-manhole"></div>
+        <div class="label">人孔</div>
+    </div>
+    <div class="icon-container">
+        <div class="icon-handhole"></div>
+        <div class="label">手孔</div>
+    </div>
+    <div class="icon-container">
+        <div class="icon-transformer"></div>
+        <div class="label">變壓器</div>
+    </div>
+    <div class="icon-container">
+        <div class="icon-pole"></div>
+        <div class="label">電桿</div>
+    </div>
+</body>
+</html>
