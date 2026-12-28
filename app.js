@@ -556,9 +556,10 @@ document.addEventListener('fullscreenchange', () => {
 
 /* --- Search Logic --- */
 function handleMapSearch(e) {
-    clearTimeout(searchTimeout);
+    if (typeof runOmniSearch === 'function') return;
+    clearTimeout(window.searchTimeout);
     const keyword = e.target.value.trim().toLowerCase();
-    searchTimeout = setTimeout(() => executeSearch(keyword), 300);
+    window.searchTimeout = setTimeout(() => executeSearch(keyword), 300);
 }
 
 function toHalfWidth(str) {
@@ -1252,7 +1253,7 @@ function renderCustomLayers() {
                 ).join('');
 
                 m.bindPopup(`
-                    <div style="min-width:240px; max-height:500px; overflow-y:auto; padding:4px;">
+                    <div style="min-width:min(240px, 76vw); max-height:min(50vh, 420px); overflow-y:auto; padding:4px;">
                         <div style="margin-bottom:8px;">
                             <div style="font-size:0.7rem; color:var(--text-muted); margin-bottom:2px;">標題 (可編輯)</div>
                             <input type="text" id="title_${p.id}" value="${displayTitle}" 

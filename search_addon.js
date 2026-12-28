@@ -1280,6 +1280,25 @@ function renderActiveHeroCardHtml(state) {
     `;
 }
 
+let _mobileZoomListenerBound = false;
+
+function syncMobileSheetZoomState() {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (typeof currentMap !== 'undefined' && currentMap && typeof currentMap.getZoom === 'function') {
+        const z = currentMap.getZoom();
+        document.body.classList.toggle('mobile-zoom-far', Number.isFinite(z) && z <= 13);
+    }
+}
+
+function bindMobileZoomListener() {
+    if (_mobileZoomListenerBound) return;
+    if (typeof currentMap !== 'undefined' && currentMap && typeof currentMap.on === 'function') {
+        currentMap.on('zoomend', syncMobileSheetZoomState);
+        _mobileZoomListenerBound = true;
+        syncMobileSheetZoomState();
+    }
+}
+
 function presentActiveLocation(state, options) {
     if (!state || !Number.isFinite(Number(state.lat)) || !Number.isFinite(Number(state.lng))) return;
     const opts = options || {};
@@ -1297,6 +1316,8 @@ function presentActiveLocation(state, options) {
     }
 
     if (typeof document === 'undefined') return;
+    bindMobileZoomListener();
+    syncMobileSheetZoomState();
     const html = renderActiveHeroCardHtml(state);
 
     const desktopSlot = document.getElementById('desktopActiveCardSlot');
@@ -2532,6 +2553,9 @@ function initSearchAddonDOM() {
     // 5. 頂部統一大搜尋框、範例膠囊與事件委派
     const searchInput = document.getElementById('mapSearchInput');
     if (searchInput) {
+        if (typeof handleMapSearch === 'function') {
+            searchInput.removeEventListener('input', handleMapSearch);
+        }
         searchInput.oninput = function (e) {
             clearTimeout(_globalScope.searchTimeout);
             const val = e.target.value.trim();
@@ -2551,6 +2575,7 @@ function initSearchAddonDOM() {
     }
 
     document.getElementById('btnOmniSubmit')?.addEventListener('click', () => {
+        clearTimeout(_globalScope.searchTimeout);
         runOmniSearch(searchInput?.value || '');
     });
 
@@ -2685,6 +2710,8 @@ function initSearchAddonDOM() {
     });
 
     // 6. 處理分享連結參數與首次開啟同事引導
+    bindMobileZoomListener();
+    setTimeout(bindMobileZoomListener, 300);
     const hasDeepLink = handleUrlDeepLink();
     initQuickGuide(hasDeepLink);
 }
