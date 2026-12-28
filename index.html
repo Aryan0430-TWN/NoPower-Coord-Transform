@@ -1,15 +1,25 @@
 <!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="zh-TW" data-theme="dark">
 
 <head>
     <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>沒電座標轉換 | No Power Grid Converter</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+    <title>沒電座標轉換 · 現場作業版 | NoPower Field GIS</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('nopower_theme');
+                var sysLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+                var theme = (saved === 'light' || saved === 'dark') ? saved : (sysLight ? 'light' : 'dark');
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) { }
+        })();
+    </script>
     <!-- Google Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link
-        href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800&family=Noto+Sans+TC:wght@300;400;500;700;900&display=swap"
+        href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700;800&family=Noto+Sans+TC:wght@400;500;700;900&display=swap"
         rel="stylesheet">
     <!-- Leaflet & Plugins CSS -->
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
@@ -20,318 +30,430 @@
 </head>
 
 <body>
-    <div class="bg-animation">
-        <div class="grid-lines"></div>
-        <div class="floating-orb orb-1"></div>
-        <div class="floating-orb orb-2"></div>
-        <div class="floating-orb orb-3"></div>
+    <!-- Full-Screen Map Workspace (#panelMap kept for app.js fullscreen & context menu compatibility) -->
+    <div id="panelMap" class="field-app-shell">
+        <!-- Map Canvas Core -->
+        <div class="map-stage">
+            <div id="mapView" aria-label="台灣現場定位地圖"></div>
+        </div>
+
+        <!-- Floating Frosted-Glass Omni-Search & Left Bento Workspace -->
+        <aside id="mapSidebar" class="workspace-panel glass-surface" aria-label="搜尋與工具面板">
+            <!-- Top Brand & Utility Row -->
+            <div class="ws-brand-bar">
+                <div class="ws-brand-id">
+                    <img src="logo.jpg" alt="Logo" class="ws-logo"
+                        onerror="this.src='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSI+PHBhdGggZD0iTTEzIDJMMCAxNGg5bC0yIDEwbDEzLTE0aC05bDItMTB6IiBmaWxsPSIjYjhmMzNiIi8+PC9zdmc+'">
+                    <div>
+                        <h1 class="ws-title">沒電座標轉換</h1>
+                        <p class="ws-subtitle">檢驗現場定位 · 地籍 / 圖號 / 門牌</p>
+                    </div>
+                </div>
+                <div class="ws-top-utilities">
+                    <span class="stat-pill" title="累計已轉換筆數">⚡ <strong id="totalConverted">0</strong></span>
+                    <button type="button" id="btnThemeToggle" class="icon-pill-btn" title="切換深色 / 淺色高對比主題" aria-label="切換深色或淺色主題">
+                        <span id="themeToggleIcon">☀️</span>
+                        <span id="themeToggleLabel" class="icon-pill-text">淺色</span>
+                    </button>
+                    <button type="button" id="btnOpenGuide" class="icon-pill-btn" title="使用說明與輸入範例" aria-label="開啟使用說明">
+                        ❓
+                    </button>
+                    <button type="button" id="closeSidebarBtn" class="icon-pill-btn desktop-only-btn" title="收合側欄放大地圖" aria-label="收合側欄">
+                        ✕
+                    </button>
+                </div>
+            </div>
+
+            <!-- Unified Big Omni-Search Box (地號 / 門牌 / 台電圖號 / 座標) -->
+            <div class="omni-search-wrap">
+                <div class="omni-search-box">
+                    <span class="omni-search-icon" aria-hidden="true">🔍</span>
+                    <input type="search" id="mapSearchInput" class="omni-search-input"
+                        placeholder="輸入地號、門牌、桿號、台電圖號或座標..." autocomplete="off" enterkeyhint="search">
+                    <button type="button" id="btnClearSearch" class="omni-clear-btn hidden" title="清除輸入" aria-label="清除搜尋文字">✕</button>
+                    <button type="button" id="btnOmniSubmit" class="btn-lime omni-submit-btn">定位</button>
+                </div>
+                <div class="omni-example-bar" aria-label="快速體驗範例">
+                    <span class="example-hint">試試：</span>
+                    <button type="button" class="example-chip" data-sample="R1998EE79">R1998EE79</button>
+                    <button type="button" class="example-chip" data-sample="臺北市中正區羅斯福路三段242號">台電總處門牌</button>
+                    <button type="button" class="example-chip" data-sample="中山路1號">中山路1號</button>
+                    <button type="button" class="example-chip" data-sample="基隆市仁愛區海濱段一小段1地號">地號範例</button>
+                </div>
+            </div>
+
+            <!-- Navigation Pill Tabs (Desktop Sidebar Tabs & Mobile Drawer Switcher) -->
+            <nav class="ws-nav-pills" role="tablist" aria-label="功能分頁">
+                <button type="button" class="ws-pill active" data-ws-tab="search" role="tab" aria-selected="true">
+                    🔍 結果
+                </button>
+                <button type="button" class="ws-pill" data-ws-tab="saved" role="tab" aria-selected="false">
+                    ⭐ 收藏/歷史
+                </button>
+                <button type="button" class="ws-pill" data-ws-tab="converter" role="tab" aria-selected="false">
+                    🔄 座標轉換
+                </button>
+                <button type="button" class="ws-pill" data-ws-tab="layers" role="tab" aria-selected="false">
+                    🗂️ 圖層/批次
+                </button>
+            </nav>
+
+            <!-- Scrollable Drawer Body (On mobile: hidden until user opens a tab or candidate list) -->
+            <div id="wsDrawerBody" class="ws-drawer-body">
+                <div class="mobile-drawer-topbar">
+                    <span id="mobileDrawerTitle" class="mobile-drawer-title">搜尋與定位結果</span>
+                    <button type="button" id="btnCloseMobileDrawer" class="btn-ghost-pill">✕ 返回地圖</button>
+                </div>
+
+                <!-- Pane 1: Search Results, Active Hero Card (Desktop), Candidates & NLSC Config -->
+                <section id="wsPaneSearch" class="ws-pane active" role="tabpanel">
+                    <!-- Desktop Active Location Bento Card Slot -->
+                    <div id="desktopActiveCardSlot"></div>
+
+                    <!-- Fuzzy Match Options & NLSC API Config -->
+                    <div class="compact-options-row">
+                        <label class="check-pill">
+                            <input type="checkbox" id="chkStarMatch">
+                            <span>* 星號模糊</span>
+                        </label>
+                        <label class="check-pill">
+                            <input type="checkbox" id="chkPhoneticMatch">
+                            <span>同音匹配</span>
+                        </label>
+                        <button type="button" class="btn-ghost-pill" id="searchShowAllBtn" style="margin-left:auto;">顯示全部命中</button>
+                    </div>
+
+                    <details id="nlscSettingsDetails" class="nlsc-settings-panel">
+                        <summary class="nlsc-settings-summary">
+                            <span>⚙️ 國土測繪地籍 API 設定 (NLSC)</span>
+                            <span id="nlscConfigBadge" class="nlsc-config-badge">預設</span>
+                        </summary>
+                        <div class="nlsc-settings-body">
+                            <div class="nlsc-field">
+                                <label for="nlscApiKeyInput">NLSC API Key / Proxy Token</label>
+                                <input type="password" id="nlscApiKeyInput" class="form-input nlsc-input"
+                                    placeholder="選填：授權金鑰（僅存本機 localStorage）" autocomplete="off">
+                            </div>
+                            <div class="nlsc-field">
+                                <label for="nlscEndpointInput">API Endpoint（可切換自建 Proxy）</label>
+                                <input type="text" id="nlscEndpointInput" class="form-input nlsc-input"
+                                    placeholder="https://api.nlsc.gov.tw">
+                            </div>
+                            <div class="nlsc-actions">
+                                <button type="button" class="btn-lime btn-sm-pill" id="btnSaveNlscConfig" style="flex:1;">儲存設定</button>
+                                <button type="button" class="btn-ghost-pill" id="btnResetNlscConfig">重設</button>
+                            </div>
+                            <div class="nlsc-help-note">
+                                國土測繪地籍定位 API 屬需申請服務（綁定網域 URL / 固定 IP 或自建 Proxy）。
+                                <a href="https://maps.nlsc.gov.tw/S09SOA/" target="_blank" rel="noopener noreferrer">官方申請說明 ↗</a>
+                            </div>
+                        </div>
+                    </details>
+
+                    <!-- Dynamic Results List (Parcel Status, Address Candidates, Excel Points) -->
+                    <div id="mapSearchResults" class="search-results">
+                        <div class="empty-bento">
+                            <div class="empty-bento-title">單一入口智慧辨識</div>
+                            <p class="empty-bento-sub">直接於上方輸入<strong>地籍地號</strong>、<strong>門牌地址</strong>、<strong>台電圖號</strong>或<strong>經緯度 / TM2</strong>，按下「定位」即可查詢。</p>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Pane 2: Favorites & Search History (localStorage) -->
+                <section id="wsPaneSaved" class="ws-pane" role="tabpanel">
+                    <div class="bento-section">
+                        <div class="bento-section-head">
+                            <h3>⭐ 現場收藏點位</h3>
+                            <span id="favCountBadge" class="meta-tag">0 筆</span>
+                        </div>
+                        <div id="fieldFavoritesList" class="saved-items-list">
+                            <div class="empty-inline">尚無收藏點位，定位後點選「⭐ 收藏」即可儲存於手機/電腦本機。</div>
+                        </div>
+                    </div>
+
+                    <div class="bento-section">
+                        <div class="bento-section-head">
+                            <h3>🕒 最近查詢紀錄</h3>
+                            <button type="button" id="btnClearFieldHistory" class="btn-ghost-pill">清除查詢紀錄</button>
+                        </div>
+                        <div id="fieldHistoryList" class="saved-items-list">
+                            <div class="empty-inline">尚無最近查詢紀錄。</div>
+                        </div>
+                    </div>
+
+                    <details class="bento-details" id="panelHistory">
+                        <summary>📜 座標轉換器歷史紀錄</summary>
+                        <div class="bento-details-body">
+                            <button type="button" class="btn-ghost-pill" id="clearHistoryBtn" style="margin-bottom:10px;">🗑️ 清除轉換紀錄</button>
+                            <div class="history-list" id="historyList">
+                                <div class="empty-inline">尚無轉換紀錄</div>
+                            </div>
+                        </div>
+                    </details>
+                </section>
+
+                <!-- Pane 3: Coordinate Converter Tool (Preserves all original systems) -->
+                <section id="wsPaneConverter" class="ws-pane" role="tabpanel">
+                    <div id="panelConverter">
+                        <div class="bento-section">
+                            <div class="bento-section-head">
+                                <h3>🎯 單筆座標互轉</h3>
+                                <span class="meta-tag">台電 / TWD67 / 97 / WGS84</span>
+                            </div>
+                            <div class="converter-form">
+                                <div class="form-group">
+                                    <label for="inputSystem">輸入座標系統</label>
+                                    <select id="inputSystem" class="form-select">
+                                        <option value="taipower">台電圖號座標</option>
+                                        <option value="twd67_tm2">TWD67 TM2 (E, N)</option>
+                                        <option value="twd97_tm2">TWD97 TM2 (E, N)</option>
+                                        <option value="twd67_latlon">TWD67 經緯度</option>
+                                        <option value="twd97_latlon">TWD97 經緯度</option>
+                                        <option value="wgs84_dd">WGS84 十進位度</option>
+                                        <option value="wgs84_dms">WGS84 度分秒</option>
+                                    </select>
+                                </div>
+                                <div class="input-fields" id="inputFields">
+                                    <div class="form-group" id="singleInputGroup">
+                                        <label for="singleInput">台電圖號座標</label>
+                                        <input type="text" id="singleInput" class="form-input"
+                                            placeholder="例：R1998EE79 或 G8150HD78">
+                                    </div>
+                                </div>
+                                <button type="button" class="btn-lime full-width-cta" id="singleConvertBtn">
+                                    ⚡ 立即轉換
+                                </button>
+                            </div>
+                            <div class="conversion-results hidden" id="singleResults">
+                                <h4>轉換結果（點擊數值直接複製）</h4>
+                                <div class="result-grid" id="resultGrid"></div>
+                                <button type="button" class="btn-outline-pill full-width-cta" id="locateOnMapBtn" style="margin-top:10px;">
+                                    📍 在地圖上定位此點
+                                </button>
+                            </div>
+                        </div>
+
+                        <div class="bento-section">
+                            <div class="bento-section-head">
+                                <h3>📝 批次多行文字轉換</h3>
+                            </div>
+                            <div class="converter-form">
+                                <div class="dual-select-row">
+                                    <div class="form-group">
+                                        <label for="batchInputSystem">輸入系統</label>
+                                        <select id="batchInputSystem" class="form-select">
+                                            <option value="taipower">台電圖號</option>
+                                            <option value="twd67_tm2">TWD67 TM2</option>
+                                            <option value="twd97_tm2">TWD97 TM2</option>
+                                            <option value="wgs84_dd">WGS84 十進位</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="batchOutputSystem">輸出系統</label>
+                                        <select id="batchOutputSystem" class="form-select">
+                                            <option value="wgs84_dd">WGS84 十進位</option>
+                                            <option value="twd67_tm2">TWD67 TM2</option>
+                                            <option value="twd97_tm2">TWD97 TM2</option>
+                                            <option value="wgs84_dms">WGS84 度分秒</option>
+                                            <option value="taipower">台電圖號</option>
+                                        </select>
+                                    </div>
+                                </div>
+                                <div class="form-group">
+                                    <label for="batchInput">每行輸入一筆座標</label>
+                                    <textarea id="batchInput" class="form-textarea" rows="4"
+                                        placeholder="R1998EE79&#10;G8150HD78"></textarea>
+                                </div>
+                                <button type="button" class="btn-lime full-width-cta" id="batchConvertBtn">
+                                    ⚡ 執行批次轉換
+                                </button>
+                            </div>
+                            <div class="form-group hidden" id="batchResultGroup" style="margin-top:12px;">
+                                <label for="batchOutput">批次輸出結果</label>
+                                <textarea id="batchOutput" class="form-textarea" rows="4" readonly></textarea>
+                                <button type="button" class="btn-outline-pill full-width-cta" id="copyBatchBtn" style="margin-top:8px;">
+                                    📋 複製全部結果
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </section>
+
+                <!-- Pane 4: Map Layers, Custom Layers, Excel Batch & File Merge -->
+                <section id="wsPaneLayers" class="ws-pane" role="tabpanel">
+                    <div class="bento-section">
+                        <div class="bento-section-head">
+                            <h3>🗺️ 底圖與專業疊圖控制</h3>
+                        </div>
+                        <div class="layer-chip-grid" id="panelLayerMatrix">
+                            <button type="button" class="layer-matrix-btn active" data-base-layer="國土測繪通用電子地圖">通用電子地圖</button>
+                            <button type="button" class="layer-matrix-btn" data-base-layer="Google 混合圖">衛星混合圖</button>
+                            <button type="button" class="layer-matrix-btn" data-base-layer="Google 衛星影像">純衛星影像</button>
+                            <button type="button" class="layer-matrix-btn" data-base-layer="Google 街道圖">Google 街道</button>
+                            <button type="button" class="layer-matrix-btn" data-base-layer="全球地形圖 (OpenTopoMap)">等高線地形</button>
+                        </div>
+                        <div class="overlay-chip-grid" style="margin-top:8px;">
+                            <button type="button" class="overlay-matrix-btn" data-overlay-toggle="cadastral">📐 疊加地籍圖 + 段籍圖</button>
+                            <button type="button" class="overlay-matrix-btn" data-overlay-toggle="taipower">⚡ 疊加台電圖號格線</button>
+                        </div>
+                        <div class="map-utility-row">
+                            <button type="button" class="btn-ghost-pill" id="fitBoundsBtn">⊡ 適應全範圍</button>
+                            <button type="button" class="btn-ghost-pill" id="clearMapBtn">🧹 清除標記圖層</button>
+                            <button type="button" class="btn-ghost-pill" id="fullscreenMapBtn">⛶ 全螢幕</button>
+                        </div>
+                    </div>
+
+                    <div class="bento-section" id="layerManagerContainer">
+                        <div class="bento-section-head">
+                            <h3>📁 已儲存自訂圖層</h3>
+                            <div style="display:flex; gap:6px;">
+                                <button type="button" class="btn-ghost-pill" id="btnExportLayers">💾 匯出</button>
+                                <button type="button" class="btn-ghost-pill" id="btnImportLayers">📂 匯入</button>
+                                <input type="file" id="layerFileInput" accept=".json" hidden>
+                            </div>
+                        </div>
+                        <div id="layerListItems" class="saved-layers-stack"></div>
+                    </div>
+
+                    <!-- Excel Multi-File Batch Conversion -->
+                    <div class="bento-section" id="panelExcel">
+                        <div class="bento-section-head">
+                            <h3>📊 Excel 多檔批次圖層堆疊</h3>
+                        </div>
+                        <div class="upload-zone compact-upload" id="uploadZone">
+                            <p style="margin-bottom:10px;">拖曳或選擇多個 <code>.xlsx / .xls / .csv</code> 自動轉座標並疊圖</p>
+                            <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" multiple hidden>
+                            <button type="button" class="btn-lime btn-sm-pill" id="selectFileBtn">選擇 Excel 檔案</button>
+                        </div>
+                        <div class="progress-panel hidden" id="progressPanel">
+                            <div class="progress-bar-wrapper"><div class="progress-bar" id="progressBar"></div></div>
+                            <p class="progress-text" id="progressText">準備中...</p>
+                        </div>
+                        <div class="results-panel hidden" id="resultsPanel">
+                            <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0;">
+                                <strong style="font-size:0.86rem;">✅ 轉換結果</strong>
+                                <button type="button" class="btn-ghost-pill" id="continueImportBtn">+ 繼續匯入</button>
+                            </div>
+                            <div id="batchResultsList" class="accordion-list"></div>
+                        </div>
+                    </div>
+
+                    <!-- Strict File Merge -->
+                    <details class="bento-details" id="panelMerge">
+                        <summary>📎 多檔 Excel / CSV 嚴格欄位合併工具</summary>
+                        <div class="bento-details-body">
+                            <div class="upload-zone compact-upload" id="mergeUploadZone">
+                                <p style="margin-bottom:10px;">上傳 2 個以上欄位順序相同之 Excel/CSV 合併為單檔</p>
+                                <input type="file" id="mergeFileInput" accept=".xlsx,.xls,.csv" multiple hidden>
+                                <button type="button" class="btn-outline-pill" id="selectMergeFilesBtn">選擇合併檔案</button>
+                            </div>
+                            <div class="hidden" id="mergePreview" style="margin-top:10px;">
+                                <div id="mergeFileList"></div>
+                                <div style="display:flex; gap:8px; margin-top:10px;">
+                                    <button type="button" class="btn-lime btn-sm-pill" id="mergeBtn" style="flex:1;">嚴格檢查並合併</button>
+                                    <button type="button" class="btn-ghost-pill" id="resetMergeBtn">重選</button>
+                                </div>
+                            </div>
+                            <div class="hidden" id="mergeResult" style="margin-top:10px;">
+                                <p id="mergeResultText" style="font-size:0.85rem; margin-bottom:8px;"></p>
+                                <button type="button" class="btn-lime full-width-cta" id="downloadMergedBtn">📥 下載合併檔案</button>
+                            </div>
+                        </div>
+                    </details>
+                </section>
+            </div>
+        </aside>
+
+        <!-- Desktop Sidebar Re-open Button (shown when #mapSidebar has .collapsed) -->
+        <button type="button" id="toggleSidebarBtn" class="floating-reopen-btn glass-surface" title="展開工作面板">
+            <span>⚡ 展開面板</span>
+        </button>
+
+        <!-- Right-Side One-Hand Thumb Quick Layer Controls (Outdoor Field Ergonomics) -->
+        <div id="quickMapControls" class="right-thumb-controls" aria-label="常用圖層單手切換">
+            <button type="button" id="btnQuickEmap" class="thumb-map-btn active" title="國土測繪通用電子地圖">
+                <span class="thumb-icon">🗺️</span>
+                <span class="thumb-label">電子圖</span>
+            </button>
+            <button type="button" id="btnQuickSat" class="thumb-map-btn" title="衛星混合影像">
+                <span class="thumb-icon">🛰️</span>
+                <span class="thumb-label">衛星圖</span>
+            </button>
+            <button type="button" id="btnQuickCadas" class="thumb-map-btn" title="疊加國土測繪地籍圖與段籍圖">
+                <span class="thumb-icon">📐</span>
+                <span class="thumb-label">地籍圖</span>
+            </button>
+            <button type="button" id="btnQuickGrid" class="thumb-map-btn" title="疊加台電圖號格線">
+                <span class="thumb-icon">⚡</span>
+                <span class="thumb-label">台電格</span>
+            </button>
+            <button type="button" id="btnQuickGps" class="thumb-map-btn" title="GPS 定位目前所在位置">
+                <span class="thumb-icon">🎯</span>
+                <span class="thumb-label">定位我</span>
+            </button>
+        </div>
+
+        <!-- Mobile Slide-Up Frosted-Glass Bottom Result Sheet -->
+        <section id="mobileBottomSheet" class="mobile-bottom-sheet glass-surface hidden" aria-live="polite">
+            <button type="button" id="btnToggleSheetSize" class="sheet-grab-handle" aria-label="展開或收合結果卡片">
+                <span class="grab-bar"></span>
+            </button>
+            <div id="mobileBottomSheetBody" class="mobile-sheet-body"></div>
+        </section>
     </div>
 
-    <header class="app-header">
-        <div class="header-content">
-            <div class="logo-section">
-                <div class="logo-icon"><img src="logo.jpg" alt="Logo"
-                        onerror="this.src='data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0ibm9uZSIgc3Ryb2tlPSJjdXJyZW50Q29sb3IiIHN0cm9rZS13aWR0aD0iMiI+PHBhdGggZD0iTTEzIDJMMCAxNGg5bC0yIDEwbDEzLTE0aC05bDItMTB6IiBmaWxsPSIjZjU5ZTBiIi8+PC9zdmc+'"
-                        style="width:48px;height:48px;border-radius:50%;object-fit:cover;"></div>
-                <div class="logo-text">
-                    <h1>沒電座標轉換</h1>
-                    <p class="subtitle">Grid Coordinate Converter Pro</p>
-                </div>
+    <!-- First-Visit Colleague Quick Onboarding Modal (Remembers dismissal in localStorage) -->
+    <div id="quickGuideModal" class="guide-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
+        <div class="guide-modal-card glass-surface">
+            <div class="guide-modal-header">
+                <span class="guide-kicker">現場作業快速上手</span>
+                <button type="button" id="btnCloseGuideTop" class="icon-pill-btn" aria-label="關閉引導">✕</button>
             </div>
-            <nav class="tab-nav" style="background:transparent; border:none; padding:0; position:static;">
-                <div class="tab-container" style="max-width:none; margin:0; justify-content:center;">
-                    <button class="tab-btn active" data-tab="excel" id="tabExcel">
-                        <span class="tab-icon">📊</span>
-                        <span class="tab-label">Excel 多檔批次轉換</span>
-                    </button>
-                    <button class="tab-btn" data-tab="converter" id="tabConverter">
-                        <span class="tab-icon">🔄</span>
-                        <span class="tab-label">座標轉換工具</span>
-                    </button>
-                    <button class="tab-btn" data-tab="map" id="tabMap">
-                        <span class="tab-icon">🗺️</span>
-                        <span class="tab-label">地圖預覽</span>
-                    </button>
-                    <button class="tab-btn" data-tab="history" id="tabHistory">
-                        <span class="tab-icon">📜</span>
-                        <span class="tab-label">歷史紀錄</span>
-                    </button>
-                    <button class="tab-btn" data-tab="merge" id="tabMerge">
-                        <span class="tab-icon">📎</span>
-                        <span class="tab-label">檔案合併</span>
-                    </button>
-                </div>
-            </nav>
-            <div class="header-stats" id="headerStats">
-                <div class="stat-chip">
-                    <span class="stat-icon">📊</span>
-                    <span class="stat-label">已轉換</span>
-                    <span class="stat-value" id="totalConverted">0</span>
-                </div>
-            </div>
-        </div>
-    </header>
+            <h2 id="guideModalTitle" class="guide-title">一個搜尋框，自動辨識 4 種現場資料</h2>
+            <p class="guide-lead">免登入、免安裝。在頂部大搜尋框直接輸入或點下方範例即可體驗：</p>
 
-    <main class="main-content">
-        <!-- Tab 1: Excel Batch Conversion -->
-        <section class="tab-panel active" id="panelExcel">
-            <div class="panel-header">
-                <h2>📊 Excel 多檔批次轉換 (自動圖層堆疊)</h2>
-                <p>支援一次拖曳多個檔案，系統會自動轉換並獨立建立地圖圖層，舊圖層不會被洗掉。</p>
-            </div>
-            <div class="upload-zone" id="uploadZone">
-                <div class="upload-icon">
-                    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="1.5">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                    </svg>
-                </div>
-                <h3>拖曳多個 Excel 檔案到此處</h3>
-                <p>系統將自動尋找座標欄位並進行轉換（支援 .xlsx, .xls, .csv）</p>
-                <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" multiple hidden>
-                <button class="btn btn-primary" id="selectFileBtn">選擇檔案</button>
-            </div>
-
-            <!-- Progress -->
-            <div class="progress-panel glass-card hidden" id="progressPanel">
-                <h3>🔄 批次轉換進度</h3>
-                <div class="progress-bar-wrapper">
-                    <div class="progress-bar" id="progressBar"></div>
-                </div>
-                <p class="progress-text" id="progressText">準備中...</p>
-            </div>
-
-            <!-- Results List -->
-            <div class="results-panel hidden" id="resultsPanel">
-                <div class="panel-header" style="display:flex; justify-content:space-between; align-items:center;">
-                    <h3>✅ 轉換結果與圖層管理</h3>
-                    <button class="btn btn-accent" id="continueImportBtn"><span class="btn-icon">+</span>
-                        繼續匯入新檔</button>
-                </div>
-                <div id="batchResultsList" class="accordion-list">
-                    <!-- Cards will be dynamically injected here -->
-                </div>
-            </div>
-        </section>
-
-        <!-- Tab 2: Coordinate Converter -->
-        <section class="tab-panel" id="panelConverter">
-            <div class="panel-header">
-                <h2>🔄 座標轉換工具</h2>
-                <p>支援台電圖號、TWD67、TWD97、WGS84 等多種座標系統互相轉換</p>
-            </div>
-            <div class="converter-layout">
-                <!-- Single Conversion -->
-                <div class="glass-card converter-card">
-                    <h3>🎯 單筆轉換</h3>
-                    <div class="converter-form">
-                        <div class="form-group">
-                            <label for="inputSystem">輸入座標系統</label>
-                            <select id="inputSystem" class="form-select">
-                                <option value="taipower">台電圖號座標</option>
-                                <option value="twd67_tm2">TWD67 TM2 (E, N)</option>
-                                <option value="twd97_tm2">TWD97 TM2 (E, N)</option>
-                                <option value="twd67_latlon">TWD67 經緯度</option>
-                                <option value="twd97_latlon">TWD97 經緯度</option>
-                                <option value="wgs84_dd">WGS84 十進位度</option>
-                                <option value="wgs84_dms">WGS84 度分秒</option>
-                            </select>
-                        </div>
-                        <div class="input-fields" id="inputFields">
-                            <div class="form-group" id="singleInputGroup">
-                                <label for="singleInput">台電圖號座標</label>
-                                <input type="text" id="singleInput" class="form-input"
-                                    placeholder="例：R1998EE79 或 G8150HD78">
-                            </div>
-                        </div>
-                        <button class="btn btn-accent full-width" id="singleConvertBtn">
-                            <span class="btn-icon">⚡</span> 轉換
-                        </button>
-                    </div>
-                    <div class="conversion-results hidden" id="singleResults">
-                        <h4>轉換結果</h4>
-                        <div class="result-grid" id="resultGrid"></div>
-                        <button class="btn btn-secondary" id="locateOnMapBtn">
-                            <span class="btn-icon">📍</span> 在地圖上定位
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Batch Text Conversion -->
-                <div class="glass-card converter-card">
-                    <h3>📝 批次文字轉換</h3>
-                    <div class="converter-form">
-                        <div class="form-group">
-                            <label for="batchInputSystem">輸入座標系統</label>
-                            <select id="batchInputSystem" class="form-select">
-                                <option value="taipower">台電圖號座標</option>
-                                <option value="twd67_tm2">TWD67 TM2 (E, N)</option>
-                                <option value="twd97_tm2">TWD97 TM2 (E, N)</option>
-                                <option value="wgs84_dd">WGS84 十進位度</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label for="batchOutputSystem">輸出座標系統</label>
-                            <select id="batchOutputSystem" class="form-select">
-                                <option value="wgs84_dd">WGS84 十進位度</option>
-                                <option value="twd67_tm2">TWD67 TM2 (E, N)</option>
-                                <option value="twd97_tm2">TWD97 TM2 (E, N)</option>
-                                <option value="wgs84_dms">WGS84 度分秒</option>
-                                <option value="taipower">台電圖號座標</option>
-                            </select>
-                        </div>
-                        <div class="form-group">
-                            <label for="batchInput">輸入座標（每行一筆）</label>
-                            <textarea id="batchInput" class="form-textarea" rows="6"
-                                placeholder="每行輸入一筆座標&#10;例：&#10;R1998EE79&#10;G8150HD78&#10;E9863DE60"></textarea>
-                        </div>
-                        <button class="btn btn-accent full-width" id="batchConvertBtn">
-                            <span class="btn-icon">⚡</span> 批次轉換
-                        </button>
-                    </div>
-                    <div class="form-group hidden" id="batchResultGroup">
-                        <label>轉換結果</label>
-                        <textarea id="batchOutput" class="form-textarea" rows="6" readonly></textarea>
-                        <button class="btn btn-secondary" id="copyBatchBtn">
-                            <span class="btn-icon">📋</span> 複製結果
-                        </button>
-                    </div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Tab 3: Map Preview -->
-        <section class="tab-panel" id="panelMap">
-            <div class="panel-header"
-                style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;padding-bottom:4px;">
-                <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
-                    <h2 style="margin:0; font-size:1rem;">🗺️ 地圖預覽與檢索</h2>
-                    <p style="margin:0; font-size:0.8rem; color:var(--text-muted);">右上角開關圖層，左側搜尋全圖資，滑鼠懸停標記看詳細資料</p>
-                </div>
-                <div class="map-toolbar" style="border:none;padding:0;">
-                    <button class="btn btn-sm btn-secondary" id="clearMapBtn">清除所有圖層</button>
-                    <button class="btn btn-sm btn-secondary" id="fitBoundsBtn">適應全範圍</button>
-                    <button class="btn btn-sm btn-primary" id="fullscreenMapBtn" style="margin-left:8px;">⛶ 全螢幕</button>
-                </div>
-            </div>
-
-            <div class="map-layout">
-                <button id="toggleSidebarBtn" class="btn btn-secondary" title="展開搜尋面板" onclick="toggleSidebar()"
-                    style="position: absolute; top: 16px; left: 60px; z-index: 900; padding: 6px 12px; border-radius: 8px; backdrop-filter: blur(10px); background: rgba(30, 41, 59, 0.8); cursor: pointer;">🔍
-                    搜尋 / 列表</button>
-                <div class="map-sidebar glass-card" id="mapSidebar">
-                    <button id="closeSidebarBtn" class="btn btn-sm btn-secondary" onclick="toggleSidebar()"
-                        style="position: absolute; top: 8px; right: 8px; padding: 2px 8px; z-index: 10; cursor: pointer;">✕</button>
-                    <div class="search-box" style="margin-top: 16px;">
-                        <input type="text" id="mapSearchInput" class="form-input" placeholder="🔍 輸入關鍵字搜尋所有欄位...">
-
-                        <div class="search-options"
-                            style="margin-top: 8px; display: flex; flex-direction: column; gap: 4px; font-size: 0.8rem; color: var(--text-secondary);">
-                            <label style="display:flex; align-items:center; gap:4px; cursor:pointer;">
-                                <input type="checkbox" id="chkStarMatch"> 啟用星號模糊匹配 (*代入任意字)
-                            </label>
-                            <label style="display:flex; align-items:center; gap:4px; cursor:pointer;">
-                                <input type="checkbox" id="chkPhoneticMatch"> 啟用同音異字匹配
-                            </label>
-                        </div>
-
-                        <div class="storage-options" style="margin-top: 12px; padding-top: 12px; border-top: 1px dashed var(--border-color); display: flex; gap: 8px;">
-                            <button class="btn btn-secondary btn-sm" id="btnExportLayers" style="flex:1; font-size: 0.7rem;">💾 匯出 JSON</button>
-                            <button class="btn btn-secondary btn-sm" id="btnImportLayers" style="flex:1; font-size: 0.7rem;">📂 匯入圖層</button>
-                            <input type="file" id="layerFileInput" accept=".json" hidden>
-                        </div>
-
-                        <!-- 新增：圖層管理器清單 -->
-                        <div id="layerManagerContainer" style="margin-top: 15px;">
-                            <h4 style="font-size: 0.8rem; color: var(--accent-cyan); margin-bottom: 8px; display: flex; justify-content: space-between;">
-                                📁 已儲存圖層管理
-                                <span style="font-size: 0.7rem; color: var(--text-muted); font-weight: 400;">(點擊名稱可更名)</span>
-                            </h4>
-                            <div id="layerListItems" style="display: flex; flex-direction: column; gap: 6px; max-height: 200px; overflow-y: auto;">
-                                <!-- 圖層項目會動態插入此處 -->
-                            </div>
-                        </div>
-
-                        <button class="btn btn-secondary btn-sm" id="searchShowAllBtn"
-                            style="margin-top:8px; width:100%;">在圖上顯示這些結果</button>
-                    </div>
-                    <div id="mapSearchResults" class="search-results">
-                        <div class="empty-state" style="padding: 20px 10px;"><span class="empty-icon"
-                                style="font-size:2rem;">🔎</span>
-                            <p style="font-size:0.8rem">輸入關鍵字開始搜尋</p>
-                        </div>
-                    </div>
-                </div>
-                <div class="map-container glass-card">
-                    <div id="mapView"></div>
-                </div>
-            </div>
-        </section>
-
-        <!-- Tab 4: History -->
-        <section class="tab-panel" id="panelHistory">
-            <div class="panel-header">
-                <h2>📜 歷史紀錄</h2>
-                <p>瀏覽過去的單筆或文字轉換紀錄（Excel批次紀錄為保持效能，請以下載檔案為主）</p>
-            </div>
-            <div class="history-actions">
-                <button class="btn btn-secondary" id="clearHistoryBtn">
-                    <span class="btn-icon">🗑️</span> 清除全部紀錄
+            <div class="guide-grid">
+                <button type="button" class="guide-sample-card" data-guide-sample="基隆市仁愛區海濱段一小段1地號">
+                    <div class="guide-card-tag">📐 地籍地號（走國土測繪，絕不亂猜門牌）</div>
+                    <div class="guide-card-code">基隆市仁愛區海濱段一小段1地號</div>
+                    <div class="guide-card-desc">支援 123-4、123之4 與空格，自動核驗縣市/區/地段代碼</div>
+                </button>
+                <button type="button" class="guide-sample-card" data-guide-sample="R1998EE79">
+                    <div class="guide-card-tag">⚡ 台電圖號（9碼 / 11碼）</div>
+                    <div class="guide-card-code">R1998EE79</div>
+                    <div class="guide-card-desc">即時換算 WGS84 與 TWD97 並飛往現場位置</div>
+                </button>
+                <button type="button" class="guide-sample-card" data-guide-sample="臺北市中正區羅斯福路三段242號">
+                    <div class="guide-card-tag">🏠 台灣門牌地址（自動過濾境外結果）</div>
+                    <div class="guide-card-code">臺北市中正區羅斯福路三段242號</div>
+                    <div class="guide-card-desc">高吻合門牌直接定位；同名跨區（如中山路1號）列候選供點選</div>
+                </button>
+                <button type="button" class="guide-sample-card" data-guide-sample="25.01761, 121.53106">
+                    <div class="guide-card-tag">🌐 經緯度 / TWD67·97 TM2</div>
+                    <div class="guide-card-code">25.01761, 121.53106</div>
+                    <div class="guide-card-desc">一鍵複製三種座標、收藏點位，或複製連結傳給同事直接開圖</div>
                 </button>
             </div>
-            <div class="history-list" id="historyList">
-                <div class="empty-state">
-                    <span class="empty-icon">📭</span>
-                    <p>尚無歷史紀錄</p>
-                </div>
-            </div>
-        </section>
 
-        <!-- Tab 5: File Merge -->
-        <section class="tab-panel" id="panelMerge">
-            <div class="panel-header">
-                <h2>📎 檔案合併</h2>
-                <p>上傳多個 Excel/CSV 檔案，系統將以欄位名稱與順序嚴格比對並合併為單一檔案</p>
+            <div class="guide-footer">
+                <button type="button" id="btnDismissGuide" class="btn-lime full-width-cta">知道了，開始現場查詢</button>
             </div>
-            <div class="upload-zone" id="mergeUploadZone">
-                <div class="upload-icon">
-                    <svg width="64" height="64" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                        stroke-width="1.5">
-                        <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                        <polyline points="17 8 12 3 7 8" />
-                        <line x1="12" y1="3" x2="12" y2="15" />
-                    </svg>
-                </div>
-                <h3>拖曳多個檔案到此處</h3>
-                <p>或點擊選擇檔案（支援 .xlsx, .xls, .csv，可多選）</p>
-                <input type="file" id="mergeFileInput" accept=".xlsx,.xls,.csv" multiple hidden>
-                <button class="btn btn-primary" id="selectMergeFilesBtn">選擇檔案</button>
-            </div>
-            <div class="glass-card hidden" id="mergePreview">
-                <h3>📋 檔案清單</h3>
-                <div id="mergeFileList"></div>
-                <div class="action-bar">
-                    <button class="btn btn-accent" id="mergeBtn"><span class="btn-icon">📎</span> 嚴格檢查並合併</button>
-                    <button class="btn btn-secondary" id="resetMergeBtn">重新選擇</button>
-                </div>
-            </div>
-            <div class="glass-card hidden" id="mergeResult">
-                <h3>✅ 合併完成</h3>
-                <p id="mergeResultText"></p>
-                <div class="action-bar">
-                    <button class="btn btn-primary" id="downloadMergedBtn"><span class="btn-icon">📥</span>
-                        下載合併檔案</button>
-                </div>
-            </div>
-        </section>
-    </main>
+        </div>
+    </div>
+
+    <!-- Hidden Compatibility Tab Triggers for Legacy app.js Callbacks (e.g. locateOnMapBtn -> tabMap.click()) -->
+    <div class="hidden" aria-hidden="true">
+        <button type="button" class="tab-btn active" data-tab="map" id="tabMap"></button>
+        <button type="button" class="tab-btn" data-tab="converter" id="tabConverter"></button>
+        <button type="button" class="tab-btn" data-tab="excel" id="tabExcel"></button>
+        <button type="button" class="tab-btn" data-tab="history" id="tabHistory"></button>
+        <button type="button" class="tab-btn" data-tab="merge" id="tabMerge"></button>
+    </div>
 
     <!-- Toast Notification -->
     <div class="toast-container" id="toastContainer"></div>
 
-    <!-- Scripts -->
+    <!-- Scripts (Static, Zero-Build) -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://unpkg.com/leaflet.markercluster@1.4.1/dist/leaflet.markercluster.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.min.js"></script>

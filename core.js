@@ -166,3 +166,14 @@ function guessCoordinateSystem(input) {
 
     return null;
 }
+
+if (typeof module !== 'undefined' && module.exports) {
+    module.exports = {
+        TAIPOWER_ZONES,
+        parseTaipowerGrid,
+        twd67ToTaipower,
+        convertAny,
+        guessCoordinateSystem
+    };
+}
+

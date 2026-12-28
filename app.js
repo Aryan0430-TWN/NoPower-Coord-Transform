@@ -166,21 +166,35 @@ window.currentSearchResults = [];
 let searchTimeout;
 
 function initMap() {
-    currentMap = L.map('mapView').setView([23.5, 121], 7);
+    currentMap = L.map('mapView', { zoomControl: false }).setView([23.5, 121], 7);
+    L.control.zoom({ position: 'bottomleft' }).addTo(currentMap);
 
     const baseLayers = {
         "國土測繪通用電子地圖": L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', { attribution: '© 內政部國土測繪中心', maxZoom: 20 }),
         "Google 街道圖": L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { attribution: '© Google Maps', maxZoom: 20 }),
         "Google 衛星影像": L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { attribution: '© Google Maps', maxZoom: 20 }),
         "Google 混合圖": L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: '© Google Maps', maxZoom: 20 }),
-        "OpenStreetMap": L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { attribution: '© OpenStreetMap contributors', maxZoom: 19 }),
         "全球地形圖 (OpenTopoMap)": L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { attribution: '© OpenTopoMap', maxZoom: 17 })
     };
 
+    // 2026-12-28 實測（基隆市信義區深溪路36巷一帶）：LAND_OPENDATA（公有土地地籍圖）z16–18 有線條，
+    // z19–20 圖磚全部為 0 byte 或 854 byte 全透明 PNG → 官方只提供到 z18。原設定 maxZoom 20 無 maxNativeZoom，
+    // 放大到 z19+ 會整片空白；改為 maxNativeZoom 18，z19–20 以 z18 圖磚放大顯示。
     const overlayLayers = {
-        "地籍圖(需放大至街道層級)": L.tileLayer('https://wmts.nlsc.gov.tw/wmts/LAND_OPENDATA/default/GoogleMapsCompatible/{z}/{y}/{x}', { attribution: '© 內政部國土測繪中心', maxZoom: 20, minZoom: 15 }),
-        "段籍圖(需放大)": L.tileLayer('https://wmts.nlsc.gov.tw/wmts/LANDSECT/default/GoogleMapsCompatible/{z}/{y}/{x}', { attribution: '© 內政部國土測繪中心', maxZoom: 20, minZoom: 10 })
+        "地籍圖(需放大至街道層級)": L.tileLayer('https://wmts.nlsc.gov.tw/wmts/LAND_OPENDATA/default/GoogleMapsCompatible/{z}/{y}/{x}', { attribution: '© 內政部國土測繪中心（公有土地地籍圖）', maxZoom: 20, maxNativeZoom: 18, minZoom: 15 }),
+        "段籍圖(需放大)": L.tileLayer('https://wmts.nlsc.gov.tw/wmts/LANDSECT/default/GoogleMapsCompatible/{z}/{y}/{x}', { attribution: '© 內政部國土測繪中心', maxZoom: 20, maxNativeZoom: 18, minZoom: 10 })
     };
+    // 圖磚暫時性載入失敗（網路抖動/逾時）自動重試一次；官方回 0 byte（該處無資料）重試後仍失敗即放棄，不無限重試。
+    Object.values(overlayLayers).forEach(layer => {
+        layer.on('tileerror', (e) => {
+            const img = e.tile;
+            if (!img || img.dataset.nlscRetried) return;
+            img.dataset.nlscRetried = '1';
+            const base = String(img.src || '').split('?')[0];
+            if (!base) return;
+            setTimeout(() => { img.src = `${base}?retry=${Date.now()}`; }, 900);
+        });
+    });
 
     // --- Taipower Grid Overlay ---
     const tpGridLines = L.layerGroup();
@@ -263,17 +277,23 @@ function initMap() {
     overlayLayers["十字細線(圖號中線)"] = tpCrossLines;
     // --- End Taipower Grid ---
 
+    window.appBaseLayers = baseLayers;
+    window.appOverlayLayers = overlayLayers;
+
     // 預設載入國土測繪地圖
     baseLayers["國土測繪通用電子地圖"].addTo(currentMap);
-    layerControl = L.control.layers(baseLayers, overlayLayers, { collapsed: false }).addTo(currentMap);
+    layerControl = L.control.layers(baseLayers, overlayLayers, { collapsed: true, position: 'bottomleft' }).addTo(currentMap);
 
     currentMap.on('contextmenu', function (e) {
         showContextMenu(e.latlng, e.originalEvent);
     });
     currentMap.on('movestart', hideContextMenu);
-    currentMap.on('click', function (e) {
+    currentMap.on('click', function () {
         hideContextMenu();
-        document.getElementById('mapSidebar').classList.add('collapsed');
+        if (window.innerWidth < 960) {
+            document.getElementById('mapSidebar')?.classList.add('collapsed');
+            document.body.classList.remove('mobile-drawer-open');
+        }
     });
 
     document.addEventListener('click', function (e) {
@@ -1551,3 +1571,39 @@ window.saveBatchToPermanent = async function(batchId) {
     renderCustomLayers();
     showToast(`已將 ${newPoints.length} 筆資料存入「${layerName}」`, 'success');
 };
+
+function exportCustomLayers() {
+    const keys = Object.keys(customMapLayers || {});
+    if (!keys.length) {
+        showToast('目前尚無已儲存的自訂圖層可匯出', 'info');
+        return;
+    }
+    const blob = new Blob([JSON.stringify(customMapLayers, null, 2)], { type: 'application/json' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `nopower_layers_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    showToast('已匯出圖層 JSON 檔案', 'success');
+}
+
+function importCustomLayers(event) {
+    const file = event?.target?.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = async (e) => {
+        try {
+            const imported = JSON.parse(e.target.result);
+            if (!imported || typeof imported !== 'object') throw new Error('Invalid format');
+            Object.assign(customMapLayers, imported);
+            await localforage.setItem('customMapLayers', customMapLayers);
+            renderCustomLayers();
+            showToast('成功匯入圖層資料', 'success');
+        } catch (err) {
+            showToast('圖層 JSON 格式無效，匯入失敗', 'error');
+        } finally {
+            event.target.value = '';
+        }
+    };
+    reader.readAsText(file);
+}
+

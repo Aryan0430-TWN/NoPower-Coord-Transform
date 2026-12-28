@@ -1,0 +1,73 @@
+# CHANGELOG
+
+## 2026-12-28（第二輪）— 移除 OSM、桿號跳轉、免 key 圖臺按鈕、地籍圖層修正
+
+### 移除
+- OSM 開放街圖底圖（圖磚回 403，使用者決定移除）。已從 `app.js`、`index.html`、`app_backup.js` 刪除。保留：通用電子地圖、衛星混合、純衛星、Google 街道、等高線地形。
+
+### 新增
+- **電桿桿號辨識**（如 `中興48R1`）：
+  - 顯示桿號卡片，可選區處（預設 Keelung，Branch 值取自 TPCToMap 頁面選單，共 23 個），存在 localStorage `nopower_tpc_branch`。
+  - 按鈕「複製桿號並開啟 TPCToMap 查詢」：先複製桿號，複製失敗會顯示手動複製提示，再開新分頁。
+  - 不呼叫該站 API。
+- **免 key 國土測繪圖臺按鈕**：NLSC 地籍 API 回 PERMISSION DENIED 時，顯示「在國土測繪圖臺開啟此地號（免 key）」，連結為 `https://maps.nlsc.gov.tw/goland/{countyCode}/{sectCode}{landNo8}/EMAP_B/DMAPS`。
+- 搜尋框提示文字加入「桿號」。
+
+### 修正
+- 地籍圖（LAND_OPENDATA）、段籍圖（LANDSECT）加上 `maxNativeZoom: 18`。實測官方 z19–20 圖磚為 0 byte 或全透明，原設定放大後地籍線會整片消失。
+- 地籍／段籍圖磚 `tileerror` 自動重試一次。
+- `search_addon.js` 檔尾有一段重複的 `module.exports` 殘段，已清除，並匯出新函式供測試使用。
+
+### 查證
+- 基隆市信義區深溪路36巷的圖磚實測：全部 HTTP 200，沒有載入失敗。
+- `LAND_OPENDATA` 官方標題為「公有土地地籍圖」，不含私有地，這是部分地塊沒有地籍線的主因。
+- 官方完整 DMAPS 圖層未公開，無法實測。詳見 README 第 6.4 節。
+
+### 測試
+- `node tests/run_tests.js` 18/18 PASS（新增 6.1–6.5）；`node --check` 全部通過。
+- 未重新截圖，沿用上一輪截圖。
+- 未部署 Google Cloud、未付費、未 push、未建立 PR。
+
+## 2026-12-28 — 地號定位、門牌修正、現場版介面改版
+
+### 新增
+- **地號偵測**：輸入含「段」＋「地號」或地號格式（如 `123-4`、`123之4`、含空格）時，走地號定位，**絕不送 ArcGIS**。
+  - 一行輸入自動拆成縣市／區／段名／小段／地號 8 碼。
+  - 資訊不完整時明確提示缺哪一項。
+- **NLSC 串接**：
+  - 先用開放 API（ListCounty／ListTown／ListLandSection）驗證段號，再平行呼叫：
+    - CadasMapPosition
+    - CadasMapQuery
+    - CadasAttrQuery
+    - CadasLandInfo
+    - GetLandPositionLongitudeLatitude
+  - 有 polygon 時框出土地邊界：萊姆綠線＋深色 halo，衛星圖上也醒目。
+  - 面積、地目、權利人類別有資料才顯示。
+  - 需授權（PERMISSION DENIED）、查不到、CORS 或網路受阻，各有專屬提示。
+  - `search_addon.js` 頂部有 `NLSC_API_KEY`（預設空字串），UI 也可設定 Key 與 Proxy Endpoint，存在 localStorage。
+- **現場版介面（手機優先）**：
+  - 全螢幕地圖、統一搜尋（地號／門牌／台電圖號／座標）
+  - 底部結果卡片，可一鍵複製 WGS84／TWD97／台電圖號
+  - 右側拇指圖層鈕：地籍圖、衛星圖、通用電子地圖
+  - 查詢歷史與收藏
+  - 首次開啟引導（關閉後記住）
+  - 分享連結 `?lat=&lng=&z=&q=&label=`，並有複製分享連結按鈕
+  - 桌機版為左側面板分頁，座標轉換收在其中一個分頁
+- **Dark／Light 主題**：預設跟隨系統，切換後記住。毛玻璃浮層、單一萊姆綠強調色，警示色只用在需要注意的狀態。
+- NLSC 電子地圖圖磚載入失敗時，自動切換街道底圖。
+- `tests/run_tests.js` 自動化測試（13 項）；`screenshots/` 4 張驗證截圖。
+
+### 修正
+- **ArcGIS 門牌**：
+  - `maxLocations` 從 1 改為 5。
+  - 加上 `location`（地圖中心）與 `distance=50000`，並取回 `Addr_type`。
+  - 過濾台灣範圍外的結果（緯度 21.5–25.5、經度 119–122.5）。
+  - 高吻合門牌才直接定位，其餘列候選清單。修正「中山路1號」飛到青島的問題。
+- **app.js**：補上原本被呼叫但未定義的 `exportCustomLayers`／`importCustomLayers`，原本會發生 ReferenceError。
+
+### 檔案
+- 修改：`index.html`、`styles.css`、`search_addon.js`、`app.js`、`core.js`（加 `module.exports` 保護）
+- 新增：`README.md`、`CHANGELOG.md`、`tests/run_tests.js`、`screenshots/*.png`
+
+### 未執行（依需求刻意不做）
+- 未部署 Google Cloud、未付費、未 push GitHub、未建立 PR。
