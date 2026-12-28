@@ -1453,33 +1453,295 @@ window.saveNote = async function(oldLayerName, id) {
     renderCustomLayers();
 };
 
-/**
- * 上傳圖片處理
- */
-window.uploadImage = function(event, layerName, id) {
-    const file = event.target.files[0];
-    if (!file) return;
-    
-    if (file.size > 2 * 1024 * 1024) {
-        showToast('圖片過大 (限2MB內)', 'error');
-        return;
+const IMAGE_MAX_BYTES = 2 * 1024 * 1024;      // 2MB 最後防線
+const IMAGE_TARGET_BYTES = 1024 * 1024;       // 1MB 目標上限（localforage/IndexedDB 效能與 JSON 匯出友善）
+const IMAGE_INITIAL_MAX_EDGE = 1600;          // 預設長邊上限 1600px
+
+function formatFileSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 * 1024) return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    if (n >= 1024) return `${Math.round(n / 1024)} KB`;
+    return `${n} B`;
+}
+
+function estimateDataUrlBytes(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return 0;
+    const commaIdx = dataUrl.indexOf(',');
+    if (commaIdx === -1) return 0;
+    const b64 = dataUrl.slice(commaIdx + 1).replace(/\s+/g, '');
+    const padding = b64.endsWith('==') ? 2 : (b64.endsWith('=') ? 1 : 0);
+    return Math.max(0, Math.floor((b64.length * 3) / 4) - padding);
+}
+
+function readFileAsDataUrl(file) {
+    return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = (e) => resolve(e.target.result);
+        reader.onerror = () => reject(new Error('讀取圖片檔案失敗'));
+        reader.readAsDataURL(file);
+    });
+}
+
+async function loadImageSourceWithExif(file) {
+    // 優先使用 createImageBitmap({ imageOrientation: 'from-image' }) 自動依 EXIF 轉正並避免雙重旋轉
+    if (typeof createImageBitmap === 'function') {
+        try {
+            const bitmap = await createImageBitmap(file, { imageOrientation: 'from-image' });
+            return {
+                source: bitmap,
+                width: bitmap.width,
+                height: bitmap.height,
+                cleanup: () => { try { bitmap.close(); } catch (e) {} }
+            };
+        } catch (e) {
+            // 退回 <img> 載入（現代瀏覽器同樣自動依 EXIF orientation 渲染）
+        }
     }
 
-    const reader = new FileReader();
-    reader.onload = async (e) => {
-        const base64 = e.target.result;
-        const layerData = customMapLayers[layerName];
-        const points = Array.isArray(layerData) ? layerData : layerData.points;
-        const point = points.find(p => p.id === id);
-        
-        if (point) {
-            point.image = base64;
-            await localforage.setItem('customMapLayers', customMapLayers);
-            showToast('圖片已上傳', 'success');
-            renderCustomLayers();
+    const objectUrl = URL.createObjectURL(file);
+    try {
+        const img = await new Promise((resolve, reject) => {
+            const el = new Image();
+            el.onload = () => resolve(el);
+            el.onerror = () => reject(new Error('瀏覽器無法解碼此圖片格式'));
+            el.src = objectUrl;
+        });
+        return {
+            source: img,
+            width: img.naturalWidth || img.width,
+            height: img.naturalHeight || img.height,
+            cleanup: () => URL.revokeObjectURL(objectUrl)
+        };
+    } catch (err) {
+        URL.revokeObjectURL(objectUrl);
+        throw err;
+    }
+}
+
+function isSupportedImageFile(file) {
+    if (!file) return false;
+    if (file.type && file.type.startsWith('image/')) return true;
+    return /\.(jpe?g|png|webp|gif|bmp|heic|heif|avif)$/i.test(file.name || '');
+}
+
+/**
+ * 收藏點位圖片自動壓縮：
+ * - 儲存使用 localforage（優先 IndexedDB），預設壓縮目標 ≤ 1MB、最後防線 2MB。
+ * - GIF ≤ 2MB 保留原檔動畫；> 2MB 轉靜態 JPEG 首幀壓縮。
+ * - PNG / WebP ≤ 1MB 且長邊 ≤ 1600px 保留透明背景原檔；否則填白底轉 JPEG 壓縮。
+ * - 透過 createImageBitmap(from-image) 或 <img> 自動處理 EXIF 方向，直式照片不變橫。
+ */
+async function compressImageForFavorite(file) {
+    if (!isSupportedImageFile(file)) {
+        throw new Error('不支援的檔案格式，請選擇圖片檔');
+    }
+
+    const mime = (file.type || '').toLowerCase();
+    const isGif = mime === 'image/gif' || /\.gif$/i.test(file.name || '');
+    const isAlphaFormat = mime === 'image/png' || mime === 'image/webp' || /\.(png|webp)$/i.test(file.name || '');
+
+    // GIF 若不超過 2MB，保留動畫原檔
+    if (isGif && file.size <= IMAGE_MAX_BYTES) {
+        const dataUrl = await readFileAsDataUrl(file);
+        return {
+            dataUrl,
+            originalSize: file.size,
+            finalSize: file.size,
+            compressed: false,
+            note: '保留 GIF 原檔'
+        };
+    }
+
+    const loaded = await loadImageSourceWithExif(file);
+    try {
+        const srcW = loaded.width;
+        const srcH = loaded.height;
+        const maxSrcEdge = Math.max(srcW, srcH);
+        if (!srcW || !srcH) {
+            throw new Error('無法取得圖片尺寸');
         }
-    };
-    reader.readAsDataURL(file);
+
+        // 小檔 PNG/WebP 且長邊 ≤ 1600px 時保留透明背景與原畫質
+        if (isAlphaFormat && file.size <= IMAGE_TARGET_BYTES && maxSrcEdge <= IMAGE_INITIAL_MAX_EDGE) {
+            const dataUrl = await readFileAsDataUrl(file);
+            return {
+                dataUrl,
+                originalSize: file.size,
+                finalSize: file.size,
+                width: srcW,
+                height: srcH,
+                compressed: false,
+                note: '保留原檔'
+            };
+        }
+
+        const canvas = document.createElement('canvas');
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+            throw new Error('瀏覽器不支援 Canvas 圖片壓縮');
+        }
+
+        const renderToJpegDataUrl = (maxEdge, quality) => {
+            const scale = maxSrcEdge > maxEdge ? maxEdge / maxSrcEdge : 1;
+            const outW = Math.max(1, Math.round(srcW * scale));
+            const outH = Math.max(1, Math.round(srcH * scale));
+            canvas.width = outW;
+            canvas.height = outH;
+            // 透明背景（PNG/WebP/GIF）轉 JPEG 前先填白底，避免變黑底
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(0, 0, outW, outH);
+            ctx.drawImage(loaded.source, 0, 0, outW, outH);
+            const dataUrl = canvas.toDataURL('image/jpeg', quality);
+            return {
+                dataUrl,
+                size: estimateDataUrlBytes(dataUrl),
+                width: outW,
+                height: outH,
+                quality
+            };
+        };
+
+        let best = null;
+        // 第一輪：長邊 1600px，品質從 0.8 逐步降低至 0.4
+        const initialQualities = [0.8, 0.7, 0.6, 0.5, 0.4];
+        for (const q of initialQualities) {
+            const attempt = renderToJpegDataUrl(IMAGE_INITIAL_MAX_EDGE, q);
+            if (!best || attempt.size < best.size) best = attempt;
+            if (attempt.size <= IMAGE_TARGET_BYTES) {
+                best = attempt;
+                break;
+            }
+        }
+
+        // 第二輪：若仍超過目標大小 1MB，逐步縮小長邊並降低品質
+        if (!best || best.size > IMAGE_TARGET_BYTES) {
+            const fallbackEdges = [1280, 960, 720];
+            const fallbackQualities = [0.7, 0.55, 0.4];
+            outer: for (const edge of fallbackEdges) {
+                for (const q of fallbackQualities) {
+                    const attempt = renderToJpegDataUrl(edge, q);
+                    if (!best || attempt.size < best.size) best = attempt;
+                    if (attempt.size <= IMAGE_TARGET_BYTES) {
+                        best = attempt;
+                        break outer;
+                    }
+                }
+            }
+        }
+
+        if (!best || best.size > IMAGE_MAX_BYTES) {
+            const cur = best ? formatFileSize(best.size) : '未知';
+            throw new Error(`圖片壓縮後仍超過 2MB（目前 ${cur}），請更換較小圖片`);
+        }
+
+        let note = '';
+        if (isGif) {
+            note = 'GIF 超過 2MB，已轉靜態圖壓縮';
+        } else if (isAlphaFormat) {
+            note = '已轉 JPEG（透明背景補白底）';
+        }
+
+        // 小檔 JPEG（≤ 1MB 且長邊 ≤ 1600px）若重編碼反而變大，保留原檔（若 ≤ 2MB）
+        const isJpeg = mime === 'image/jpeg' || mime === 'image/jpg' || /\.jpe?g$/i.test(file.name || '');
+        if (isJpeg && file.size <= IMAGE_TARGET_BYTES && maxSrcEdge <= IMAGE_INITIAL_MAX_EDGE && best.size >= file.size) {
+            const rawUrl = await readFileAsDataUrl(file);
+            return {
+                dataUrl: rawUrl,
+                originalSize: file.size,
+                finalSize: file.size,
+                width: srcW,
+                height: srcH,
+                compressed: false,
+                note: '原圖已符合尺寸與大小'
+            };
+        }
+
+        return {
+            dataUrl: best.dataUrl,
+            originalSize: file.size,
+            finalSize: best.size,
+            width: best.width,
+            height: best.height,
+            compressed: true,
+            note
+        };
+    } finally {
+        loaded.cleanup();
+    }
+}
+
+window.compressImageForFavorite = compressImageForFavorite;
+
+function serializeCustomMapLayersForStorage(layers) {
+    const out = {};
+    for (const [name, data] of Object.entries(layers || {})) {
+        const stripMarker = (p) => {
+            if (!p || typeof p !== 'object') return p;
+            const { marker, ...rest } = p;
+            return rest;
+        };
+        if (Array.isArray(data)) {
+            out[name] = data.map(stripMarker);
+        } else if (data && typeof data === 'object') {
+            out[name] = {
+                ...data,
+                points: Array.isArray(data.points) ? data.points.map(stripMarker) : []
+            };
+        }
+    }
+    return out;
+}
+
+/**
+ * 上傳圖片處理（自動壓縮 + EXIF 轉正 + 2MB 最後防線）
+ */
+window.uploadImage = async function(event, layerName, id) {
+    const input = event && event.target;
+    const file = input && input.files ? input.files[0] : null;
+    if (!file) return;
+
+    const labelEl = input.closest ? input.closest('label') : null;
+    const firstTextNode = labelEl ? Array.from(labelEl.childNodes).find(n => n.nodeType === 3) : null;
+    const originalText = firstTextNode ? firstTextNode.nodeValue : null;
+
+    input.disabled = true;
+    if (firstTextNode) firstTextNode.nodeValue = '⏳ 壓縮中... ';
+    if (labelEl) labelEl.style.opacity = '0.75';
+    showToast('正在壓縮處理圖片...', 'info');
+
+    try {
+        const result = await compressImageForFavorite(file);
+        if (result.finalSize > IMAGE_MAX_BYTES) {
+            throw new Error(`圖片壓縮後仍超過 2MB（目前 ${formatFileSize(result.finalSize)}），請更換較小圖片`);
+        }
+
+        const layerData = customMapLayers[layerName];
+        const points = Array.isArray(layerData) ? layerData : (layerData && layerData.points);
+        const point = points ? points.find(p => p.id === id) : null;
+        if (!point) {
+            throw new Error('找不到對應的收藏點位');
+        }
+
+        point.image = result.dataUrl;
+        await localforage.setItem('customMapLayers', serializeCustomMapLayersForStorage(customMapLayers));
+
+        if (result.compressed) {
+            const noteText = result.note ? ` · ${result.note}` : '';
+            showToast(`圖片已自動壓縮並上傳（${formatFileSize(result.originalSize)} → ${formatFileSize(result.finalSize)}）${noteText}`, 'success');
+        } else {
+            const noteText = result.note ? ` · ${result.note}` : '';
+            showToast(`圖片已上傳（${formatFileSize(result.finalSize)}）${noteText}`, 'success');
+        }
+        renderCustomLayers();
+    } catch (err) {
+        console.error('uploadImage failed:', err);
+        showToast(`圖片上傳失敗：${(err && err.message) || '無法讀取或壓縮此圖片格式'}`, 'error');
+    } finally {
+        input.disabled = false;
+        input.value = '';
+        if (firstTextNode && originalText !== null) firstTextNode.nodeValue = originalText;
+        if (labelEl) labelEl.style.opacity = '';
+    }
 };
 
 /**
