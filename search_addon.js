@@ -2765,14 +2765,6 @@ function initSearchAddonDOM() {
         _globalScope.executeSearch('');
     });
 
-    document.querySelectorAll('.example-chip').forEach(chip => {
-        chip.addEventListener('click', () => {
-            const sample = chip.getAttribute('data-sample') || '';
-            if (searchInput) searchInput.value = sample;
-            runOmniSearch(sample);
-        });
-    });
-
     // Hero Card 事件委派（桌機側欄插槽 + 手機底部滑出卡片）
     document.getElementById('desktopActiveCardSlot')?.addEventListener('click', handleActiveCardDelegation);
     document.getElementById('mobileBottomSheetBody')?.addEventListener('click', handleActiveCardDelegation);

@@ -508,46 +508,6 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
     flex-shrink: 0;
 }
 
-.omni-example-bar {
-    display: flex;
-    align-items: center;
-    gap: 6px;
-    margin-top: 8px;
-    overflow-x: auto;
-    scrollbar-width: none;
-    padding-bottom: 2px;
-}
-
-.omni-example-bar::-webkit-scrollbar {
-    display: none;
-}
-
-.example-hint {
-    font-size: 0.75rem;
-    color: var(--text-muted);
-    font-weight: 600;
-    white-space: nowrap;
-}
-
-.example-chip {
-    font-size: 0.76rem;
-    font-weight: 600;
-    padding: 4px 10px;
-    border-radius: var(--radius-pill);
-    background: var(--bg-subtle);
-    border: 1px solid var(--border-subtle);
-    color: var(--text-secondary);
-    cursor: pointer;
-    white-space: nowrap;
-    transition: all 0.14s ease;
-}
-
-.example-chip:hover {
-    border-color: var(--accent-border);
-    color: var(--text-primary);
-    background: var(--accent-soft);
-}
-
 /* ---- Navigation Pill Tabs ---- */
 .ws-nav-pills {
     display: grid;
@@ -1697,7 +1657,7 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
 
     body.mobile-sheet-visible .toast-container {
         bottom: auto;
-        top: 206px;
+        top: 174px;
     }
 
     /* Top Floating Omni-Search Card */
@@ -1783,14 +1743,14 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
 
     /* Right-Side One-Hand Thumb Buttons — clear gap below top search card */
     .right-thumb-controls {
-        top: 204px;
+        top: 174px;
         bottom: auto;
         right: 10px;
         gap: 6px;
     }
 
     body.mobile-sheet-visible .right-thumb-controls {
-        top: 204px;
+        top: 174px;
     }
 
     .thumb-map-btn {
@@ -2002,7 +1962,7 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
     }
 
     .ws-drawer-body {
-        max-height: min(52vh, calc(100dvh - 210px));
+        max-height: min(56vh, calc(100dvh - 176px));
         overflow-y: auto;
         overflow-x: hidden;
         overscroll-behavior: contain;
@@ -2059,7 +2019,7 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
 
     /* 4. Clear gap from right-side layer thumb buttons */
     body.mobile-sheet-visible .right-thumb-controls {
-        top: 212px;
+        top: 176px;
         right: 8px;
         gap: 4px;
     }
