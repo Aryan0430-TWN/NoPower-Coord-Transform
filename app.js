@@ -426,6 +426,18 @@ function showContextMenu(latlng, originalEvent) {
         hideContextMenu();
     };
 
+    if (window.NoPowerNav && typeof window.NoPowerNav.isActive === 'function' && window.NoPowerNav.isActive()) {
+        const itemWalkNav = document.createElement('div');
+        itemWalkNav.className = 'menu-item';
+        itemWalkNav.innerHTML = `🧭 設為步行導航目標`;
+        itemWalkNav.onclick = (e) => {
+            e.stopPropagation();
+            window.NoPowerNav.setTarget(latlng.lat, latlng.lng, `地圖右鍵 (${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)})`);
+            hideContextMenu();
+        };
+        contextMenuEl.appendChild(itemWalkNav);
+    }
+
     contextMenuEl.appendChild(itemTp);
     contextMenuEl.appendChild(itemWgs);
     contextMenuEl.appendChild(itemSave); // 儲存標記

@@ -44,7 +44,7 @@
 - **自動切換底圖**：NLSC 通用電子地圖圖磚載入失敗時，會自動改用街道底圖。
 
 ### localStorage 鍵
-`nlsc_api_key`、`nlsc_api_endpoint`、`nopower_theme`、`nopower_guide_seen_v1`、`nopower_favorites_v1`、`nopower_field_history_v1`、`nopower_tpc_branch`（桿號查詢區處）
+`nlsc_api_key`、`nlsc_api_endpoint`、`nopower_theme`、`nopower_guide_seen_v1`、`nopower_favorites_v1`、`nopower_field_history_v1`、`nopower_tpc_branch`（桿號查詢區處）、`nopower_nav_tracks_v1`（導航軌跡，最多 5 條）、`nopower_route_provider`（路線服務提供者，預設 `osrm`）、`nopower_ors_api_key`（選填，預留給 OpenRouteService）
 
 ---
 
@@ -271,3 +271,30 @@ OSM 圖磚被 OSM 以 403 擋下，使用者決定直接移除、不修。已移
 | 6.5 | LAND_OPENDATA、LANDSECT 都設 `maxNativeZoom: 18`，並有 tileerror 重試 | PASS |
 
 - 本輪依指示節省額度，**沒有重新截圖**。`screenshots/` 沿用上一輪的檔案，所以截圖中的圖層面板可能還看得到 OSM 按鈕，以程式碼與測試 6.1 為準。
+
+---
+
+## 7. 步行導航與步道路線規劃（`feature/navigation` 分支，預設關閉）
+
+配合現場山路步行需求，於 `feature/navigation` 分支新增功能開關式的步行導航模組（`navigation.js`），**預設關閉**。未開啟導航時，介面與既有行為完全相同。
+
+### 7.1 第一階：定位導航
+- **功能開關**：右側快捷列新增「🧭 導航」按鈕；開啟後啟動即時定位與底部導航面板（桌機為底部置中毛玻璃浮卡）。
+- **即時定位與跟隨**：呼叫 `navigator.geolocation.watchPosition` 顯示藍點與精確度圈並自動置中跟隨；手動拖移地圖會暫停跟隨，點擊「恢復跟隨」即可重新置中。
+- **方向箭頭**：移動速度 `> 1 m/s` 時優先使用 GPS course；靜止或慢速時改用 `deviceorientation` 電子羅盤（iOS 13+ 提供「啟用羅盤」按鈕由使用者手勢授權，Android 直接啟用；羅盤不可用時僅顯示藍點，不報錯）。
+- **目標設定**：支援從搜尋結果卡片（「設為目標」）、收藏點位、地圖點選（「選目標」模式）、觸控長按，以及右鍵選單設定目標；地圖繪製萊姆綠虛線目標直線，面板以大字顯示直線距離、方位角（8 方位）與預估步行時間（預設 4 km/h）。
+- **軌跡記錄與折返**：開啟導航後自動記錄走過軌跡（過濾極度漂移點與重複點），顯示累計距離與經過時間；「沿軌跡折返」可將起點設為目標並保留軌跡線；結束導航時詢問保留或清除軌跡（存於 `localStorage`，僅保留最近 **5 條**）。
+- **螢幕常亮與底圖建議**：開啟導航時嘗試申請 WakeLock（不支援的瀏覽器靜默略過）；若目前底圖不是「魯地圖」，會顯示可略過的切換建議（記住原底圖，結束導航時可選切回，不強制）。
+- **中文狀態提示**：定位權限被拒、無法取得訊號、逾時或精確度 `> 50m` 時，面板會顯示清楚的繁體中文警告。
+
+### 7.2 第二階：步道路線規劃
+- **OSRM 步行路線**：使用者按下「規劃路線」或「重新規劃」時，單次呼叫 `https://router.project-osrm.org/route/v1/foot/{lng},{lat};{lng},{lat}?overview=full&geometries=geojson&steps=false`，以橘色實線（深色外描邊）繪製於地圖上，與直線導航區隔。
+- **合理步行時間修正**：若 OSRM 公開伺服器回傳不合理的車速級耗時（平均速度 `> 2.2 m/s`），自動改以 4 km/h 步行速度估算，避免顯示失真。
+- **Provider 預留結構**：程式透過 `ROUTE_PROVIDERS` 抽象，預留未來切換 OpenRouteService（金鑰僅由 `localStorage` `nopower_ors_api_key` 讀取，絕不寫死在程式碼）。
+- **失敗降級與偏離提醒**：規劃失敗（無路、逾時、服務無回應）時明確提示並保留直線導航；定位離路線 `> 40 公尺` 且持續 `>= 10 秒` 時，面板顯示偏離警告與「重新規劃」按鈕（**不自動輪詢**或連續重打 API）。
+
+### 7.3 已知限制
+1. **螢幕關閉時定位停止**：網頁版受瀏覽器與作業系統電源管理限制，手動鎖屏或切換至背景後，Geolocation 定位與軌跡記錄會暫停或中斷（WakeLock 僅能防止閒置自動熄屏，無法阻止手動關屏）。
+2. **山區 GPS 漂移**：山谷、密林樹蔭或高壓塔附近訊號易受遮蔽與多路徑反射，誤差可能超過 50 公尺，方位與軌跡僅供參考，請務必搭配魯地圖等高線與現場路標判斷。
+3. **OSM 步道完整度與公開 API 限制**：路線規劃依賴 OpenStreetMap 圖資完整度與 OSRM 公開示範伺服器可用性；部分偏僻山徑或保線路可能無道路資料而無法規劃（此時會自動保留直線導航）。公開伺服器僅供合理之手動單次呼叫，請勿高頻重試。
+

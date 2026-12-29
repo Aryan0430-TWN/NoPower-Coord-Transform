@@ -1275,6 +1275,10 @@ function renderActiveHeroCardHtml(state) {
                     <span class="hero-action-icon">🚀</span>
                     <span>導航</span>
                 </a>
+                <button type="button" class="hero-action-btn nav-only-btn js-set-nav-target">
+                    <span class="hero-action-icon">🧭</span>
+                    <span>設為目標</span>
+                </button>
             </div>
         </div>
     `;
@@ -2377,6 +2381,9 @@ function setActiveBaseLayer(layerName) {
         btn.classList.toggle('active', btn.getAttribute('data-base-layer') === effectiveName);
     });
 }
+if (typeof window !== 'undefined') {
+    window.setActiveBaseLayer = setActiveBaseLayer;
+}
 
 function toggleOverlayGroup(groupKey) {
     if (typeof currentMap === 'undefined' || !currentMap || !_globalScope.appOverlayLayers) return;
@@ -2439,6 +2446,7 @@ function renderSavedPaneUI() {
                         <div class="saved-row-sub">${escapeHtml(f.taipower ? `${f.taipower} · ` : '')}${escapeHtml(f.wgs84)}</div>
                     </div>
                     <div class="saved-row-actions">
+                        <button type="button" class="btn-ghost-pill nav-only-btn js-nav-saved" data-source="fav" data-idx="${i}" title="設為步行導航目標">🧭</button>
                         <button type="button" class="btn-ghost-pill js-share-saved" data-source="fav" data-idx="${i}" title="複製分享連結">🔗</button>
                         <button type="button" class="btn-ghost-pill js-remove-fav" data-idx="${i}" title="移除收藏">✕</button>
                     </div>
@@ -2560,6 +2568,13 @@ function handleActiveCardDelegation(e) {
     if (shareBtn && activeLocationState) {
         const url = buildShareUrl(window.location.href, activeLocationState);
         safeCopyText(url, '分享連結');
+        return true;
+    }
+
+    const navBtn = e.target.closest('.js-set-nav-target');
+    if (navBtn && activeLocationState && typeof window !== 'undefined' && window.NoPowerNav) {
+        window.NoPowerNav.setTarget(activeLocationState.lat, activeLocationState.lng, activeLocationState.title || activeLocationState.query || '導航目標');
+        notifyUser('已設為步行導航目標', 'success');
         return true;
     }
 
@@ -2784,6 +2799,18 @@ function initSearchAddonDOM() {
             const item = src === 'fav' ? getFieldFavorites()[idx] : getFieldHistory()[idx];
             if (item) {
                 performExternalLocation(item.lat, item.lng, item.query, item.title, item.kind, undefined, item.kind || '⭐ 已存點位');
+            }
+            return;
+        }
+        const navSavedEl = e.target.closest('.js-nav-saved');
+        if (navSavedEl && typeof window !== 'undefined' && window.NoPowerNav) {
+            const src = navSavedEl.getAttribute('data-source');
+            const idx = parseInt(navSavedEl.getAttribute('data-idx'), 10);
+            const item = src === 'fav' ? getFieldFavorites()[idx] : getFieldHistory()[idx];
+            if (item) {
+                window.NoPowerNav.setTarget(item.lat, item.lng, item.title || item.query || '收藏目標');
+                document.body.classList.remove('mobile-drawer-open');
+                notifyUser('已將收藏點設為步行導航目標', 'success');
             }
             return;
         }

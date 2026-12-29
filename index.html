@@ -387,6 +387,10 @@
                 <span class="thumb-icon">🎯</span>
                 <span class="thumb-label">定位我</span>
             </button>
+            <button type="button" id="btnToggleNav" class="thumb-map-btn" title="開啟 / 關閉步行導航模式" aria-pressed="false">
+                <span class="thumb-icon">🧭</span>
+                <span class="thumb-label">導航</span>
+            </button>
         </div>
 
         <!-- Mobile Slide-Up Frosted-Glass Bottom Result Sheet -->
@@ -395,6 +399,91 @@
                 <span class="grab-bar"></span>
             </button>
             <div id="mobileBottomSheetBody" class="mobile-sheet-body"></div>
+        </section>
+
+        <!-- Walking Navigation Bottom Sheet (Hidden by default until user enables nav mode) -->
+        <section id="navBottomSheet" class="nav-bottom-sheet glass-surface hidden" aria-label="步行導航面板" aria-live="polite">
+            <div class="nav-sheet-header">
+                <button type="button" id="btnNavCollapse" class="nav-grab-btn" aria-label="展開或收合導航面板">
+                    <span class="grab-bar"></span>
+                </button>
+                <div class="nav-header-row">
+                    <div class="nav-header-left">
+                        <span class="nav-title">🧭 步行導航</span>
+                        <span id="navGpsStatus" class="nav-status-pill is-wait">定位中…</span>
+                    </div>
+                    <button type="button" id="btnNavStop" class="nav-stop-btn" title="結束步行導航">結束</button>
+                </div>
+            </div>
+
+            <div class="nav-sheet-body">
+                <div id="navBanners" class="nav-banners"></div>
+
+                <!-- Target line -->
+                <div class="nav-target-row">
+                    <span class="nav-target-label" id="navTargetLabel">尚未設定目標（點地圖、長按、搜尋或收藏）</span>
+                    <button type="button" id="btnNavClearTarget" class="btn-ghost-pill hidden" title="清除目標">清除目標</button>
+                </div>
+
+                <!-- Main HUD metrics (large font for outdoor readability) -->
+                <div class="nav-metrics-grid">
+                    <div class="nav-metric-box nav-metric-primary">
+                        <span class="nav-metric-label">直線距離</span>
+                        <span class="nav-metric-val nav-metric-big" id="navDistanceVal">—</span>
+                    </div>
+                    <div class="nav-metric-box">
+                        <span class="nav-metric-label">方位角</span>
+                        <span class="nav-metric-val" id="navBearingVal">—</span>
+                    </div>
+                    <div class="nav-metric-box">
+                        <span class="nav-metric-label">預估步行</span>
+                        <span class="nav-metric-val" id="navEtaVal">—</span>
+                    </div>
+                </div>
+
+                <!-- Planned Route Metrics (OSRM) -->
+                <div id="navRouteRow" class="nav-route-row hidden">
+                    <span class="nav-route-badge">🥾 步道規劃路線</span>
+                    <span class="nav-route-stats">距離 <strong id="navRouteDistVal">—</strong> · 預估 <strong id="navRouteTimeVal">—</strong></span>
+                </div>
+
+                <!-- Track recording row -->
+                <div class="nav-track-row">
+                    <span>📍 軌跡累計：<strong id="navTrackDistVal">0 公尺</strong></span>
+                    <span>⏱ 時間：<strong id="navTrackTimeVal">00:00</strong></span>
+                </div>
+
+                <!-- Glove-friendly big action buttons -->
+                <div class="nav-actions-grid">
+                    <button type="button" id="btnNavFollow" class="nav-action-btn is-on">🎯 跟隨中</button>
+                    <button type="button" id="btnNavPickTarget" class="nav-action-btn">📍 選目標</button>
+                    <button type="button" id="btnNavPlanRoute" class="nav-action-btn nav-action-accent" disabled>🥾 規劃路線</button>
+                    <button type="button" id="btnNavReturnTrack" class="nav-action-btn" disabled>↩️ 沿軌跡折返</button>
+                    <button type="button" id="btnNavCompass" class="nav-action-btn hidden">🧭 啟用羅盤</button>
+                </div>
+
+                <!-- Stop confirmation bar (retain/clear track & restore base layer) -->
+                <div id="navStopConfirm" class="nav-stop-confirm hidden">
+                    <div class="nav-stop-confirm-title">結束導航：是否保留本次軌跡？</div>
+                    <label id="navRestoreBaseWrap" class="nav-restore-check hidden">
+                        <input type="checkbox" id="chkNavRestoreBase" checked>
+                        <span id="navRestoreBaseLabel">切回原本底圖</span>
+                    </label>
+                    <div class="nav-stop-confirm-actions">
+                        <button type="button" id="btnNavStopSave" class="btn-lime btn-sm-pill">💾 保留並結束</button>
+                        <button type="button" id="btnNavStopClear" class="btn-outline-pill btn-sm-pill">🗑️ 清除並結束</button>
+                        <button type="button" id="btnNavStopCancel" class="btn-ghost-pill">繼續導航</button>
+                    </div>
+                </div>
+
+                <!-- Recent saved tracks (max 5) -->
+                <details class="nav-tracks-details">
+                    <summary>📜 最近軌跡（<span id="navSavedTracksCount">0 條</span>，最多 5 條）</summary>
+                    <div id="navSavedTracksList" class="nav-saved-tracks-list">
+                        <div class="nav-empty-note">尚無已儲存軌跡</div>
+                    </div>
+                </details>
+            </div>
         </section>
     </div>
 
@@ -459,6 +548,7 @@
     <script src="core.js"></script>
     <script src="app.js"></script>
     <script src="search_addon.js"></script>
+    <script src="navigation.js"></script>
 </body>
 
 </html>

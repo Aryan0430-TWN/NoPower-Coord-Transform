@@ -1,5 +1,29 @@
 # CHANGELOG
 
+## 2026-12-29（`feature/navigation` 分支）— 步行導航（第一階）與 OSRM 步道路線規劃（第二階）
+
+### 新增
+- **Git 保護**：於 `main` 最新 commit（`da57412`）建立並推送標籤 `stable-2026-12-29`，所有開發均在分支 `feature/navigation` 進行，**未合併回 `main`**。
+- **導航模組 `navigation.js`（預設關閉功能開關）**：
+  - 第一階定位導航：`watchPosition` 即時藍點與精確度圈、地圖跟隨與手動拖移暫停/恢復、速度 `> 1 m/s` 用 GPS course 否則用 `deviceorientation` 羅盤（支援 iOS 手勢授權、Android 直接用、不可用不報錯）、搜尋/收藏/點選/長按/右鍵設定目標、目標直線/距離/方位角/預估步行時間、軌跡記錄與「沿軌跡折返」、停止時詢問保留或清除（`localStorage` `nopower_nav_tracks_v1`，最多 5 條）、WakeLock 螢幕常亮、不強制切換魯地圖建議與結束切回、權限被拒與精確度 `> 50m` 中文提示。
+  - 第二階步道路線規劃：以 OSRM foot profile 規劃（僅使用者主動點擊時呼叫，不輪詢），橘色實線顯示路線距離與時間（若公開伺服器回傳車速級耗時則自動以 4 km/h 估算）；預留 `ROUTE_PROVIDERS`（含 OpenRouteService 骨架，`nopower_ors_api_key` 不寫死金鑰）；規劃失敗保留直線導航；偏離路線 `> 40m` 持續 `>= 10s` 顯示偏離警告與「重新規劃」按鈕。
+- **介面整合**：
+  - `index.html`、`styles.css`：新增右側「🧭 導航」開關鈕與毛玻璃底部導航面板（大字距離、戴手套大按鈕 `min-height: 44px`、延續雙主題與萊姆綠強調色）。
+  - `app.js`：右鍵選單於導航開啟時加入「設為步行導航目標」。
+  - `search_addon.js`：Hero 結果卡片與收藏清單加入導航開啟時才顯示的設目標按鈕，並公開 `window.setActiveBaseLayer`。
+- **測試與截圖**：
+  - 新增 `tests/test_navigation.js`（9 項純函數與路由/偏離/軌跡保留上限測試）。
+  - 既有 `tests/run_tests.js`（19/19）與 `tests/test_pole_classification.js`（45/45）全數通過。
+  - 以 Playwright 模擬定位實測基隆車站 → 海洋廣場（含真實 OSRM API、軌跡累計、偏離警告觸發與折返），並補拍 `screenshots/nav_*.png`（390×844 與 1440×900 關閉/開啟/偏離對照）。
+
+### 已知限制
+- 螢幕關閉或切背景時定位與軌跡記錄會停止。
+- 山區樹蔭下 GPS 容易漂移。
+- 步道路線規劃依賴 OSM 步道完整度與 OSRM 公開伺服器。
+
+### 未執行（依規格刻意不做）
+- 未合併回 `main`、未修改 GitHub Pages 設定、未授權 Google Cloud、未付費；線上版維持原樣。
+
 ## 2026-12-28（第二輪）— 移除 OSM、桿號跳轉、免 key 圖臺按鈕、地籍圖層修正
 
 ### 移除
