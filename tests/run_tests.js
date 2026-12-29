@@ -476,13 +476,16 @@ async function main() {
     const appSrc = fs.readFileSync(path.join(__dirname, '..', 'app.js'), 'utf8');
     const htmlSrc = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
 
-    await runTest('6.1 底圖清單已移除 OSM，其餘五種底圖仍在', async () => {
-        assert.equal(/openstreetmap/i.test(appSrc), false, 'app.js 不應再有 OSM 圖磚');
+    await runTest('6.1 底圖清單已移除 OSM，其餘六種底圖（含魯地圖）都在', async () => {
+        assert.equal(/tile\.openstreetmap\.org/i.test(appSrc), false, 'app.js 不應再有 OSM 圖磚');
         assert.equal(/OpenStreetMap|OSM 開放街圖/.test(htmlSrc), false, 'index.html 不應再有 OSM 按鈕');
-        for (const name of ['國土測繪通用電子地圖', 'Google 混合圖', 'Google 衛星影像', 'Google 街道圖', '全球地形圖 (OpenTopoMap)']) {
+        for (const name of ['國土測繪通用電子地圖', 'Google 混合圖', 'Google 衛星影像', 'Google 街道圖', '全球地形圖 (OpenTopoMap)', '魯地圖']) {
             assert.ok(appSrc.includes(`"${name}": L.tileLayer(`), `app.js 缺底圖 ${name}`);
             assert.ok(htmlSrc.includes(`data-base-layer="${name}"`), `index.html 缺底圖按鈕 ${name}`);
         }
+        assert.ok(appSrc.includes('https://tiles.rudymap.tw/latest/{z}/{x}/{y}.png'), 'app.js 缺魯地圖圖磚網址');
+        assert.ok(/魯地圖[^\n]*maxNativeZoom: 18/.test(appSrc), '魯地圖應設定 maxNativeZoom: 18');
+        assert.ok(appSrc.includes('魯地圖 MOI.OSM Taiwan TOPO © OpenStreetMap contributors'), '魯地圖應標註正確 attribution');
     });
 
     await runTest('6.2 桿號辨識（中山高分#2、中興48R1 等）且不誤判地址/地號/座標/圖號', async () => {

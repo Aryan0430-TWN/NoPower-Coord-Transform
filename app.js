@@ -174,7 +174,8 @@ function initMap() {
         "Google 街道圖": L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', { attribution: '© Google Maps', maxZoom: 20 }),
         "Google 衛星影像": L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', { attribution: '© Google Maps', maxZoom: 20 }),
         "Google 混合圖": L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', { attribution: '© Google Maps', maxZoom: 20 }),
-        "全球地形圖 (OpenTopoMap)": L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { attribution: '© OpenTopoMap', maxZoom: 17 })
+        "全球地形圖 (OpenTopoMap)": L.tileLayer('https://{s}.tile.opentopomap.org/{z}/{x}/{y}.png', { attribution: '© OpenTopoMap', maxZoom: 17 }),
+        "魯地圖": L.tileLayer('https://tiles.rudymap.tw/latest/{z}/{x}/{y}.png', { attribution: '魯地圖 MOI.OSM Taiwan TOPO © OpenStreetMap contributors', minZoom: 7, maxNativeZoom: 18, maxZoom: 20 })
     };
 
     // 2026-12-28 實測（基隆市信義區深溪路36巷一帶）：LAND_OPENDATA（公有土地地籍圖）z16–18 有線條，
