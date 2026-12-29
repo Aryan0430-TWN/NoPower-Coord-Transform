@@ -1275,9 +1275,13 @@ function renderActiveHeroCardHtml(state) {
                     <span class="hero-action-icon">🚀</span>
                     <span>導航</span>
                 </a>
+                <button type="button" class="hero-action-btn nav-only-btn js-set-nav-origin">
+                    <span class="hero-action-icon">🟢</span>
+                    <span>設為起點</span>
+                </button>
                 <button type="button" class="hero-action-btn nav-only-btn js-set-nav-target">
                     <span class="hero-action-icon">🧭</span>
-                    <span>設為目標</span>
+                    <span>設為終點</span>
                 </button>
             </div>
         </div>
@@ -2446,7 +2450,8 @@ function renderSavedPaneUI() {
                         <div class="saved-row-sub">${escapeHtml(f.taipower ? `${f.taipower} · ` : '')}${escapeHtml(f.wgs84)}</div>
                     </div>
                     <div class="saved-row-actions">
-                        <button type="button" class="btn-ghost-pill nav-only-btn js-nav-saved" data-source="fav" data-idx="${i}" title="設為步行導航目標">🧭</button>
+                        <button type="button" class="btn-ghost-pill nav-only-btn js-nav-saved-origin" data-source="fav" data-idx="${i}" title="設為導航起點">起</button>
+                        <button type="button" class="btn-ghost-pill nav-only-btn js-nav-saved" data-source="fav" data-idx="${i}" title="設為導航終點">終</button>
                         <button type="button" class="btn-ghost-pill js-share-saved" data-source="fav" data-idx="${i}" title="複製分享連結">🔗</button>
                         <button type="button" class="btn-ghost-pill js-remove-fav" data-idx="${i}" title="移除收藏">✕</button>
                     </div>
@@ -2799,6 +2804,18 @@ function initSearchAddonDOM() {
             const item = src === 'fav' ? getFieldFavorites()[idx] : getFieldHistory()[idx];
             if (item) {
                 performExternalLocation(item.lat, item.lng, item.query, item.title, item.kind, undefined, item.kind || '⭐ 已存點位');
+            }
+            return;
+        }
+        const navSavedOriginEl = e.target.closest('.js-nav-saved-origin');
+        if (navSavedOriginEl && typeof window !== 'undefined' && window.NoPowerNav) {
+            const src = navSavedOriginEl.getAttribute('data-source');
+            const idx = parseInt(navSavedOriginEl.getAttribute('data-idx'), 10);
+            const item = src === 'fav' ? getFieldFavorites()[idx] : getFieldHistory()[idx];
+            if (item) {
+                window.NoPowerNav.setOrigin(item.lat, item.lng, item.title || item.query || '收藏起點');
+                document.body.classList.remove('mobile-drawer-open');
+                notifyUser('已將收藏點設為導航起點', 'success');
             }
             return;
         }

@@ -403,26 +403,53 @@
 
         <!-- Walking Navigation Bottom Sheet (Hidden by default until user enables nav mode) -->
         <section id="navBottomSheet" class="nav-bottom-sheet glass-surface hidden" aria-label="步行導航面板" aria-live="polite">
-            <div class="nav-sheet-header">
-                <button type="button" id="btnNavCollapse" class="nav-grab-btn" aria-label="展開或收合導航面板">
+            <div id="navSheetHeader" class="nav-sheet-header" title="點按或上下拖曳以收合/展開">
+                <div class="nav-grab-btn" aria-hidden="true">
                     <span class="grab-bar"></span>
-                </button>
+                </div>
                 <div class="nav-header-row">
                     <div class="nav-header-left">
                         <span class="nav-title">🧭 步行導航</span>
                         <span id="navGpsStatus" class="nav-status-pill is-wait">定位中…</span>
                     </div>
-                    <button type="button" id="btnNavStop" class="nav-stop-btn" title="結束步行導航">結束</button>
+                    <div class="nav-header-right">
+                        <span id="btnNavToggleChevron" class="nav-chevron" aria-hidden="true">▼</span>
+                        <button type="button" id="btnNavClose" class="nav-stop-btn" title="關閉導航面板">關閉</button>
+                    </div>
                 </div>
+                <div id="navCompactSummary" class="nav-compact-summary">直線 — · —</div>
             </div>
 
             <div class="nav-sheet-body">
                 <div id="navBanners" class="nav-banners"></div>
 
-                <!-- Target line -->
-                <div class="nav-target-row">
-                    <span class="nav-target-label" id="navTargetLabel">尚未設定目標（點地圖、長按、搜尋或收藏）</span>
-                    <button type="button" id="btnNavClearTarget" class="btn-ghost-pill hidden" title="清除目標">清除目標</button>
+                <!-- Origin / Destination Mountaineering Card -->
+                <div class="nav-endpoints-card">
+                    <div class="nav-endpoints-rows">
+                        <div class="nav-endpoint-row">
+                            <span class="nav-ep-badge is-origin">起</span>
+                            <span id="navOriginLabel" class="nav-ep-label">目前位置 (等待 GPS 定位)</span>
+                            <div class="nav-ep-btns">
+                                <button type="button" id="btnNavPickOrigin" class="nav-ep-btn" title="點地圖選起點">📍</button>
+                                <button type="button" id="btnNavOriginGps" class="nav-ep-btn is-on" title="使用目前 GPS 位置">🎯</button>
+                            </div>
+                        </div>
+                        <div class="nav-endpoint-row">
+                            <span class="nav-ep-badge is-dest">終</span>
+                            <span id="navTargetLabel" class="nav-ep-label">尚未設定終點（點地圖、長按、搜尋或收藏）</span>
+                            <div class="nav-ep-btns">
+                                <button type="button" id="btnNavPickTarget" class="nav-ep-btn" title="點地圖選終點">📍</button>
+                                <button type="button" id="btnNavClearTarget" class="nav-ep-btn hidden" title="清除終點">✕</button>
+                            </div>
+                        </div>
+                    </div>
+                    <button type="button" id="btnNavSwap" class="nav-swap-btn" title="起訖點互換">⇅</button>
+                </div>
+
+                <!-- Hiking Mode Toggle Row -->
+                <div class="nav-mode-row">
+                    <button type="button" id="btnNavHikingToggle" class="nav-hiking-toggle is-on" aria-pressed="true">⛰️ 登山模式：開</button>
+                    <span id="navEngineTag" class="nav-engine-tag">BRouter 步道</span>
                 </div>
 
                 <!-- Main HUD metrics (large font for outdoor readability) -->
@@ -441,40 +468,63 @@
                     </div>
                 </div>
 
-                <!-- Planned Route Metrics (OSRM) -->
+                <!-- Planned Route Metrics (BRouter / OSRM / ORS) -->
                 <div id="navRouteRow" class="nav-route-row hidden">
-                    <span class="nav-route-badge">🥾 步道規劃路線</span>
-                    <span class="nav-route-stats">距離 <strong id="navRouteDistVal">—</strong> · 預估 <strong id="navRouteTimeVal">—</strong></span>
+                    <span id="navRouteBadge" class="nav-route-badge">⛰️ BRouter 登山步道</span>
+                    <span class="nav-route-stats">距離 <strong id="navRouteDistVal">—</strong> · 預估 <strong id="navRouteTimeVal">—</strong><span id="navRouteClimbVal" class="hidden"></span></span>
                 </div>
+                <div id="navGapNotices" class="nav-gap-notices hidden"></div>
 
-                <!-- Track recording row -->
-                <div class="nav-track-row">
-                    <span>📍 軌跡累計：<strong id="navTrackDistVal">0 公尺</strong></span>
-                    <span>⏱ 時間：<strong id="navTrackTimeVal">00:00</strong></span>
-                </div>
-
-                <!-- Glove-friendly big action buttons -->
-                <div class="nav-actions-grid">
-                    <button type="button" id="btnNavFollow" class="nav-action-btn is-on">🎯 跟隨中</button>
-                    <button type="button" id="btnNavPickTarget" class="nav-action-btn">📍 選目標</button>
+                <!-- Primary Two-Phase CTAs (Preview Route -> Start Active Navigation) -->
+                <div class="nav-primary-ctas">
                     <button type="button" id="btnNavPlanRoute" class="nav-action-btn nav-action-accent" disabled>🥾 規劃路線</button>
-                    <button type="button" id="btnNavReturnTrack" class="nav-action-btn" disabled>↩️ 沿軌跡折返</button>
-                    <button type="button" id="btnNavCompass" class="nav-action-btn hidden">🧭 啟用羅盤</button>
+                    <button type="button" id="btnNavStartStop" class="nav-action-btn nav-action-start">▶ 開始導航</button>
                 </div>
 
-                <!-- Stop confirmation bar (retain/clear track & restore base layer) -->
+                <!-- Active Navigation Tools & Track Row (shown when actively navigating) -->
+                <div id="navActiveTools" class="nav-active-tools hidden">
+                    <div class="nav-track-row">
+                        <span>📍 軌跡累計：<strong id="navTrackDistVal">0 公尺</strong></span>
+                        <span>⏱ 時間：<strong id="navTrackTimeVal">00:00</strong></span>
+                    </div>
+                    <div class="nav-actions-grid">
+                        <button type="button" id="btnNavFollow" class="nav-action-btn is-on">🎯 跟隨中</button>
+                        <button type="button" id="btnNavReturnTrack" class="nav-action-btn" disabled>↩️ 沿軌跡折返</button>
+                        <button type="button" id="btnNavCompass" class="nav-action-btn hidden">🧭 啟用羅盤</button>
+                    </div>
+                </div>
+
+                <!-- Stop confirmation bar -->
                 <div id="navStopConfirm" class="nav-stop-confirm hidden">
-                    <div class="nav-stop-confirm-title">結束導航：是否保留本次軌跡？</div>
+                    <div class="nav-stop-confirm-title">停止導航：是否保留本次軌跡？</div>
                     <label id="navRestoreBaseWrap" class="nav-restore-check hidden">
                         <input type="checkbox" id="chkNavRestoreBase" checked>
                         <span id="navRestoreBaseLabel">切回原本底圖</span>
                     </label>
                     <div class="nav-stop-confirm-actions">
-                        <button type="button" id="btnNavStopSave" class="btn-lime btn-sm-pill">💾 保留並結束</button>
-                        <button type="button" id="btnNavStopClear" class="btn-outline-pill btn-sm-pill">🗑️ 清除並結束</button>
+                        <button type="button" id="btnNavStopSave" class="btn-lime btn-sm-pill">💾 保留並停止</button>
+                        <button type="button" id="btnNavStopClear" class="btn-outline-pill btn-sm-pill">🗑️ 清除並停止</button>
                         <button type="button" id="btnNavStopCancel" class="btn-ghost-pill">繼續導航</button>
                     </div>
                 </div>
+
+                <!-- Optional Hiking Engine Settings -->
+                <details class="nav-tracks-details">
+                    <summary>⚙️ 登山路線引擎設定</summary>
+                    <div class="nav-engine-settings">
+                        <label class="nav-setting-label">
+                            <span>登山引擎</span>
+                            <select id="navHikingProviderSelect" class="form-select nav-setting-select">
+                                <option value="brouter">BRouter hiking-mountain（免金鑰）</option>
+                                <option value="openrouteservice">OpenRouteService foot-hiking（需自備 Key）</option>
+                            </select>
+                        </label>
+                        <div id="navOrsKeyRow" class="nav-ors-key-row hidden">
+                            <input type="password" id="navOrsKeyInput" class="form-input nav-setting-input" placeholder="OpenRouteService API Key（僅存本機）" autocomplete="off">
+                            <button type="button" id="btnSaveNavOrsKey" class="btn-lime btn-sm-pill">儲存</button>
+                        </div>
+                    </div>
+                </details>
 
                 <!-- Recent saved tracks (max 5) -->
                 <details class="nav-tracks-details">

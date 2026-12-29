@@ -427,12 +427,22 @@ function showContextMenu(latlng, originalEvent) {
     };
 
     if (window.NoPowerNav && typeof window.NoPowerNav.isActive === 'function' && window.NoPowerNav.isActive()) {
+        const itemWalkOrigin = document.createElement('div');
+        itemWalkOrigin.className = 'menu-item';
+        itemWalkOrigin.innerHTML = `🟢 設為導航起點`;
+        itemWalkOrigin.onclick = (e) => {
+            e.stopPropagation();
+            window.NoPowerNav.setOrigin(latlng.lat, latlng.lng, `地圖右鍵起點 (${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)})`);
+            hideContextMenu();
+        };
+        contextMenuEl.appendChild(itemWalkOrigin);
+
         const itemWalkNav = document.createElement('div');
         itemWalkNav.className = 'menu-item';
-        itemWalkNav.innerHTML = `🧭 設為步行導航目標`;
+        itemWalkNav.innerHTML = `🧭 設為導航終點`;
         itemWalkNav.onclick = (e) => {
             e.stopPropagation();
-            window.NoPowerNav.setTarget(latlng.lat, latlng.lng, `地圖右鍵 (${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)})`);
+            window.NoPowerNav.setTarget(latlng.lat, latlng.lng, `地圖右鍵終點 (${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)})`);
             hideContextMenu();
         };
         contextMenuEl.appendChild(itemWalkNav);

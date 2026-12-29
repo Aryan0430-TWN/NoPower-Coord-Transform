@@ -194,6 +194,121 @@ test('saveTrackRecord: 最多保留最近 5 條軌跡並支援刪除', () => {
     assert(!afterDel.some(t => t.id === 't5'));
 });
 
+// 9. V2: 面板收合狀態記憶
+test('loadCollapsedState / saveCollapsedState: 預設展開並可記憶收合', () => {
+    const store = makeMemoryStorage();
+    assert.strictEqual(nav.loadCollapsedState(store), false);
+    nav.saveCollapsedState(true, store);
+    assert.strictEqual(nav.loadCollapsedState(store), true);
+    nav.saveCollapsedState(false, store);
+    assert.strictEqual(nav.loadCollapsedState(store), false);
+});
+
+// 10. V2: 起訖點互換
+test('swapRouteEndpoints: 支援 GPS+終點、自訂+自訂與錯誤處理', () => {
+    const noTarget = nav.swapRouteEndpoints({ mode: 'gps', point: null }, null, { lat: 25.1, lng: 121.7 });
+    assert.strictEqual(noTarget.ok, false);
+
+    const noGps = nav.swapRouteEndpoints({ mode: 'gps', point: null }, { lat: 25.2, lng: 121.8, label: '終點' }, null);
+    assert.strictEqual(noGps.ok, false);
+
+    const fromGps = nav.swapRouteEndpoints(
+        { mode: 'gps', point: null },
+        { lat: 25.1202, lng: 121.7568, label: '紅淡山' },
+        { lat: 25.1327, lng: 121.7835 }
+    );
+    assert.strictEqual(fromGps.ok, true);
+    assert.strictEqual(fromGps.origin.mode, 'custom');
+    assert.strictEqual(fromGps.origin.point.label, '紅淡山');
+    assert.strictEqual(fromGps.target.lat, 25.1327);
+
+    const fromCustom = nav.swapRouteEndpoints(
+        { mode: 'custom', point: { lat: 25.1327, lng: 121.7835, label: '深溪路' } },
+        { lat: 25.1202, lng: 121.7568, label: '紅淡山' },
+        null
+    );
+    assert.strictEqual(fromCustom.ok, true);
+    assert.strictEqual(fromCustom.origin.point.label, '紅淡山');
+    assert.strictEqual(fromCustom.target.label, '深溪路');
+});
+
+// 11. V2: 起點 GPS 精確度 > 100m 阻擋靜默規劃
+test('checkOriginGpsAccuracy: GPS > 100m 阻擋、<= 100m 放行、自訂起點不擋', () => {
+    assert.strictEqual(nav.checkOriginGpsAccuracy('custom', null).ok, true);
+    assert.strictEqual(nav.checkOriginGpsAccuracy('gps', null).ok, false);
+    const bad = nav.checkOriginGpsAccuracy('gps', { lat: 25.1, lng: 121.7, accuracy: 150 });
+    assert.strictEqual(bad.ok, false);
+    assert.strictEqual(bad.reason, 'LOW_ACCURACY');
+    assert(bad.message.includes('150'));
+    assert.strictEqual(nav.checkOriginGpsAccuracy('gps', { lat: 25.1, lng: 121.7, accuracy: 100 }).ok, true);
+    assert.strictEqual(nav.checkOriginGpsAccuracy('gps', { lat: 25.1, lng: 121.7, accuracy: 12 }).ok, true);
+});
+
+// 12. V2: 未規劃連接段計算 (起點 / 終點)
+test('computeRouteGaps: 差距 < 15m 不畫連接段，>= 15m 產生虛線端點', () => {
+    const close = nav.computeRouteGaps(
+        { lat: 25.1327, lng: 121.7835 },
+        { lat: 25.1202, lng: 121.7568 },
+        [[25.1327, 121.7835], [25.1202, 121.7568]]
+    );
+    assert.strictEqual(close.hasStartGap, false);
+    assert.strictEqual(close.hasEndGap, false);
+    assert.strictEqual(close.endConnector, null);
+
+    // 終點差約 129m
+    const gap = nav.computeRouteGaps(
+        { lat: 25.1327, lng: 121.7835 },
+        { lat: 25.1202, lng: 121.7568 },
+        [[25.1327, 121.7835], [25.12136, 121.7568]]
+    );
+    assert.strictEqual(gap.hasStartGap, false);
+    assert.strictEqual(gap.hasEndGap, true);
+    assert(gap.endGapMeters > 110 && gap.endGapMeters < 150, `預期約 129m，實際 ${gap.endGapMeters}`);
+    assert.deepStrictEqual(gap.endConnector[1], [25.1202, 121.7568]);
+});
+
+// 13. V2: BRouter 登山模式 URL 與 3D GeoJSON 回應解析
+test('buildBrouterHikingUrl & parseBrouterRouteResponse', () => {
+    const url = nav.buildBrouterHikingUrl({ lat: 25.1327, lng: 121.7835 }, { lat: 25.1202, lng: 121.7568 });
+    assert.strictEqual(
+        url,
+        'https://brouter.de/brouter?lonlats=121.7835,25.1327|121.7568,25.1202&profile=hiking-mountain&alternativeidx=0&format=geojson'
+    );
+
+    const parsed = nav.parseBrouterRouteResponse({
+        type: 'FeatureCollection',
+        features: [{
+            type: 'Feature',
+            properties: {
+                'track-length': '4776',
+                'total-time': '3772',
+                'filtered ascend': '119',
+                messages: [
+                    ['Longitude', 'Latitude', 'Elevation', 'Distance', 'CostPerKm', 'ElevCost', 'TurnCost', 'NodeCost', 'InitialCost', 'WayTags'],
+                    ['121783470', '25132719', '92', '100', '1440', '0', '0', '0', '0', 'highway=service'],
+                    ['121760000', '25122000', '180', '200', '1200', '0', '0', '0', '0', 'highway=path sac_scale=hiking'],
+                    ['121757000', '25120300', '210', '150', '1100', '0', '0', '0', '0', 'highway=steps']
+                ]
+            },
+            geometry: {
+                coordinates: [[121.7835, 25.1327, 92], [121.7568, 25.1202, 210]]
+            }
+        }]
+    });
+    assert.strictEqual(parsed.ok, true);
+    assert.strictEqual(parsed.provider, 'brouter');
+    assert.strictEqual(parsed.distance, 4776);
+    assert.strictEqual(parsed.duration, 3772);
+    assert.strictEqual(parsed.ascent, 119);
+    assert.strictEqual(parsed.trailSegments, 2);
+    assert.strictEqual(parsed.totalSegments, 3);
+    assert.deepStrictEqual(parsed.coordinates[0], [25.1327, 121.7835]);
+
+    const bad = nav.parseBrouterRouteResponse({ type: 'FeatureCollection', features: [] });
+    assert.strictEqual(bad.ok, false);
+    assert(bad.error.includes('直線導航'));
+});
+
 console.log('\n============================================================');
 console.log(`導航單元測試總結：共 ${passed + failed} 項，通過 ${passed} 項，失敗 ${failed} 項`);
 console.log('============================================================');
