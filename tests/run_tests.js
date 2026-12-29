@@ -319,6 +319,81 @@ async function main() {
         assert.ok(Math.abs(res.evaluation.selected.lng - 121.5311) < 0.005);
     });
 
+    await runTest('3.4 局部地址智慧搜尋：前處理、轄區前綴/基隆中心偏權、放寬查詢與 6 個必測案例', async () => {
+        // 前處理正規化
+        assert.equal(addon.normalizeAddressQuery('深溪路３６巷'), '深溪路36巷');
+        assert.equal(addon.normalizeAddressQuery('深溪路 36 巷'), '深溪路36巷');
+        assert.equal(addon.normalizeAddressQuery('基隆市 信義區 深溪路 36 號'), '基隆市信義區深溪路36號');
+        assert.equal(addon.hasTaiwanCountyPrefix('基隆市信義區深溪路36號'), true);
+        assert.equal(addon.hasTaiwanCountyPrefix('台北市中正區中山南路1號'), true);
+        assert.equal(addon.hasTaiwanCountyPrefix('深溪路36巷'), false);
+        assert.equal(addon.extractRoadNameFromQuery('基隆市信義區深溪路36號'), '深溪路');
+        assert.equal(addon.extractRoadNameFromQuery('基隆市中山區中山路1號'), '中山路');
+        assert.deepEqual(addon.buildRelaxedAddressQueries('深溪路36巷5弄2號'), ['深溪路36巷', '深溪路']);
+
+        // 必測案例 1~3：深溪路36巷 / 深溪路 36 巷 / 深溪路３６巷
+        for (const q of ['深溪路36巷', '深溪路 36 巷', '深溪路３６巷']) {
+            const res = await globalThis.searchExternalAddress(q);
+            assert.equal(res.normalizedQuery, '深溪路36巷', `正規化失敗：${q}`);
+            assert.equal(res.evaluation.action, 'LIST', `道路/巷層級應列候選：${q}`);
+            assert.ok(res.evaluation.candidates.length > 0, `應有候選結果：${q}`);
+            const top = res.evaluation.candidates[0];
+            assert.ok(top.address.includes('基隆市') && top.address.includes('深溪路36巷'),
+                `首筆應為基隆市深溪路36巷，實得：${top.address} (${q})`);
+            console.log(`      [案例] ${q} -> ${res.evaluation.action} (${res.evaluation.candidates.length}筆) top=${top.address} (score=${top.score})`);
+        }
+
+        // 必測案例 4：深溪路36號
+        const resNo36 = await globalThis.searchExternalAddress('深溪路36號');
+        assert.ok(resNo36.evaluation.candidates.length > 0, '深溪路36號應有候選');
+        assert.ok(resNo36.evaluation.candidates[0].address.includes('基隆市信義區深溪路36號'),
+            `首筆應為基隆市信義區深溪路36號，實得：${resNo36.evaluation.candidates[0].address}`);
+        console.log(`      [案例] 深溪路36號 -> ${resNo36.evaluation.action} (${resNo36.evaluation.candidates.length}筆) top=${resNo36.evaluation.candidates[0].address} (score=${resNo36.evaluation.candidates[0].score})`);
+
+        // 必測案例 5：中山路1號（多縣市同名，應列候選）
+        const resZs = await globalThis.searchExternalAddress('中山路1號');
+        assert.equal(resZs.evaluation.action, 'LIST', '中山路1號多縣市同名應列候選');
+        assert.ok(resZs.evaluation.candidates.length >= 2, '中山路1號應有多筆台灣候選');
+        for (const c of resZs.evaluation.candidates) {
+            assert.equal(addon.isWithinTaiwanBounds(c.lat, c.lng), true);
+        }
+        console.log(`      [案例] 中山路1號 -> ${resZs.evaluation.action} (${resZs.evaluation.candidates.length}筆) top=${resZs.evaluation.candidates[0].address} (score=${resZs.evaluation.candidates[0].score})`);
+
+        // 必測案例 6：基隆市信義區深溪路36號
+        const resFull = await globalThis.searchExternalAddress('基隆市信義區深溪路36號');
+        assert.ok(resFull.evaluation.candidates.length > 0);
+        assert.ok(resFull.evaluation.candidates[0].address.includes('基隆市信義區深溪路36號'));
+        console.log(`      [案例] 基隆市信義區深溪路36號 -> ${resFull.evaluation.action} (${resFull.evaluation.candidates.length}筆) top=${resFull.evaluation.candidates[0].address} (score=${resFull.evaluation.candidates[0].score})`);
+
+        // 策略 C 放寬查詢驗證（mock：原查詢無結果，放寬至「深溪路」有結果）
+        const seenQueries = [];
+        const mockRelaxFetch = async (url) => {
+            const m = String(url).match(/singleLine=([^&]+)/);
+            const qText = m ? decodeURIComponent(m[1]) : '';
+            seenQueries.push(qText);
+            if (qText === '基隆市深溪路') {
+                return {
+                    json: async () => ({
+                        candidates: [{
+                            address: '基隆市信義區深溪路, 201',
+                            score: 100,
+                            location: { x: 121.78047, y: 25.12845 },
+                            attributes: { Addr_type: 'StreetName', Country: 'TWN' }
+                        }]
+                    })
+                };
+            }
+            return { json: async () => ({ candidates: [] }) };
+        };
+        const resRelax = await globalThis.searchExternalAddress('深溪路9999巷88弄77號', { fetchImpl: mockRelaxFetch });
+        assert.equal(resRelax.strategyUsed, 'relaxed');
+        assert.equal(resRelax.evaluation.action, 'LIST');
+        assert.ok(resRelax.evaluation.reason.includes('已放寬查詢'));
+        assert.ok(resRelax.evaluation.candidates[0].address.includes('深溪路'));
+        assert.ok(seenQueries.some(q => q.includes('深溪路9999巷')));
+        console.log(`      [案例] 策略C放寬(深溪路9999巷88弄77號) -> ${resRelax.evaluation.action} top=${resRelax.evaluation.candidates[0].address} reason=${resRelax.evaluation.reason}`);
+    });
+
     // ========================================================================
     // 4. 座標轉換核心抽測 (core.js)
     // ========================================================================

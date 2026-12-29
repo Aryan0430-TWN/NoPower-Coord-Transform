@@ -1542,6 +1542,70 @@ async function searchParcelLocation(query, options) {
  * 3. 門牌地址定位修正 (ArcGIS maxLocations=5 + 台灣範圍過濾 + 候選清單)
  * ========================================================================== */
 
+const KEELUNG_SEARCH_CENTER = { lat: 25.13, lng: 121.74 };
+const PREFERRED_JURISDICTION_PREFIXES = ['基隆市', '新北市'];
+const ARCGIS_EXPANDED_DISTANCE = 120000;
+
+function normalizeAddressQuery(rawQuery) {
+    if (!rawQuery) return '';
+    return toHalfWidthAscii(String(rawQuery))
+        .trim()
+        .replace(/\s+/g, ' ')
+        .replace(/([\u4e00-\u9fff])\s+([\u4e00-\u9fff0-9])/g, '$1$2')
+        .replace(/([0-9])\s+([\u4e00-\u9fff])/g, '$1$2');
+}
+
+function hasTaiwanCountyPrefix(normalizedQuery) {
+    if (!normalizedQuery) return false;
+    const norm = normalizeTaiwanChar(normalizedQuery);
+    return TAIWAN_COUNTIES.some(c => {
+        const name = typeof c === 'string' ? c : (c && (c.name || c.label || c.value || ''));
+        if (!name) return false;
+        const nName = normalizeTaiwanChar(name);
+        return norm.includes(nName);
+    });
+}
+
+function extractRoadNameFromQuery(normalizedQuery) {
+    if (!normalizedQuery) return '';
+    let s = normalizedQuery;
+    // 去除常見縣市與鄉鎮市區前綴，避免將「中山區」誤當路名
+    s = s.replace(/^[\u4e00-\u9fff]{2,3}[市縣]/, '');
+    s = s.replace(/^[\u4e00-\u9fff]{1,3}[區鄉鎮市]/, '');
+    const m = s.match(/([\u4e00-\u9fff]{1,8}(?:大道|路|街))/);
+    return m ? m[1] : '';
+}
+
+function buildRelaxedAddressQueries(normalizedQuery) {
+    if (!normalizedQuery) return [];
+    const results = [];
+    const pushUnique = (q) => {
+        if (q && q !== normalizedQuery && !results.includes(q)) results.push(q);
+    };
+
+    // 1. 若含「巷」且後面還有「弄」或「號」，先放寬至「路名+巷」
+    const laneMatch = normalizedQuery.match(/^(.+?巷)\s*(?:.*(?:弄|號).*)$/);
+    if (laneMatch && laneMatch[1]) {
+        pushUnique(laneMatch[1].trim());
+    }
+
+    // 2. 放寬至純「路名」（含縣市前綴者保留前綴）
+    const countyMatch = normalizedQuery.match(/^([\u4e00-\u9fff]{2,3}[市縣](?:[\u4e00-\u9fff]{1,3}[區鄉鎮市])?)/);
+    const roadName = extractRoadNameFromQuery(normalizedQuery);
+    if (roadName) {
+        const countyPrefix = countyMatch ? countyMatch[1] : '';
+        const roadWithPrefix = `${countyPrefix}${roadName}`;
+        if (normalizedQuery.length > roadWithPrefix.length) {
+            pushUnique(roadWithPrefix);
+        }
+        if (countyPrefix && normalizedQuery.length > roadName.length) {
+            pushUnique(roadName);
+        }
+    }
+
+    return results;
+}
+
 function isWithinTaiwanBounds(lat, lng) {
     const y = Number(lat);
     const x = Number(lng);
@@ -1597,9 +1661,10 @@ function getAddrTypeInfo(addrType) {
     };
 }
 
-function filterAndSortTaiwanCandidates(rawCandidates, center) {
+function filterAndSortTaiwanCandidates(rawCandidates, center, query) {
     if (!Array.isArray(rawCandidates)) return [];
     const refCenter = center || { lat: TAIWAN_BOUNDS.defaultLat, lng: TAIWAN_BOUNDS.defaultLng };
+    const roadName = query ? extractRoadNameFromQuery(normalizeAddressQuery(query)) : '';
 
     const valid = rawCandidates.filter(c => {
         if (!c || !c.location) return false;
@@ -1616,13 +1681,16 @@ function filterAndSortTaiwanCandidates(rawCandidates, center) {
         const addrType = c.attributes?.Addr_type || '';
         const typeInfo = getAddrTypeInfo(addrType);
         const distKm = approxDistanceKm(refCenter.lat, refCenter.lng, lat, lng);
+        const address = c.address || c.attributes?.Match_addr || '未知地址';
+        const matchesRoad = roadName ? address.includes(roadName) : true;
         return {
-            address: c.address || c.attributes?.Match_addr || '未知地址',
+            address,
             score,
             addrType: addrType || 'Unknown',
             typeLabel: typeInfo.label,
             typeRank: typeInfo.rank,
             isExactDoorplate: typeInfo.isExactDoorplate,
+            matchesRoad,
             lat,
             lng,
             distKm,
@@ -1637,19 +1705,34 @@ function filterAndSortTaiwanCandidates(rawCandidates, center) {
         else if (item.typeRank > dup.typeRank || item.score > dup.score) Object.assign(dup, item);
     });
 
-    deduped.sort((a, b) => {
+    // 若查詢包含明確路名且已有符合該路名的候選，排除無關的同名巷弄雜訊（如查「深溪路36巷」卻回傳「仁愛區36巷」）
+    const filtered = (roadName && deduped.some(d => d.matchesRoad))
+        ? deduped.filter(d => d.matchesRoad)
+        : deduped;
+
+    filtered.sort((a, b) => {
+        if (roadName && a.matchesRoad !== b.matchesRoad) return a.matchesRoad ? -1 : 1;
         if (Math.abs(b.score - a.score) > 1.5) return b.score - a.score;
         if (b.typeRank !== a.typeRank) return b.typeRank - a.typeRank;
         if (b.score !== a.score) return b.score - a.score;
         return a.distKm - b.distKm;
     });
 
-    return deduped;
+    return filtered;
 }
 
-function evaluateAddressCandidates(sortedCandidates, query) {
+function evaluateAddressCandidates(sortedCandidates, query, meta) {
     if (!sortedCandidates || sortedCandidates.length === 0) {
         return { action: 'NONE', candidates: [], reason: '查無台灣範圍內符合的地址（已自動過濾台灣境外結果）' };
+    }
+
+    if (meta && meta.relaxed) {
+        const relaxedLabel = meta.relaxedQuery ? `「${meta.relaxedQuery}」` : '較寬鬆條件';
+        return {
+            action: 'LIST',
+            candidates: sortedCandidates,
+            reason: `查無精確符合，已放寬查詢為${relaxedLabel}，請從候選清單點選確認`
+        };
     }
 
     const top = sortedCandidates[0];
@@ -1768,25 +1851,120 @@ _globalScope.searchExternalAddress = async function (query, options) {
 
     const opts = options || {};
     const fetcher = opts.fetchImpl || (typeof fetch === 'function' ? fetch.bind(_globalScope) : null);
+    const normalizedQuery = normalizeAddressQuery(query);
+    if (!normalizedQuery) return null;
+
     const center = opts.center || getEffectiveMapCenter();
-    const apiUrl = buildArcGisGeocodeUrl(query, center, opts.distance);
+    const apiUrl = buildArcGisGeocodeUrl(normalizedQuery, center, opts.distance);
     const container = typeof document !== 'undefined' ? document.getElementById('mapSearchResults') : null;
+
+    const fetchArcGisCandidates = async (qStr, c, dist) => {
+        const u = buildArcGisGeocodeUrl(qStr, c, dist);
+        const resp = await fetcher(u);
+        const json = await resp.json();
+        return Array.isArray(json?.candidates) ? json.candidates : [];
+    };
+
+    const runBatch = async (specs) => {
+        const settled = await Promise.allSettled(specs.map(s => fetchArcGisCandidates(s.q, s.c, s.d)));
+        let anyFulfilled = false;
+        let lastErr = null;
+        const merged = [];
+        for (const r of settled) {
+            if (r.status === 'fulfilled') {
+                anyFulfilled = true;
+                merged.push(...r.value);
+            } else {
+                lastErr = r.reason;
+            }
+        }
+        if (!anyFulfilled && lastErr) throw lastErr;
+        return merged;
+    };
 
     notifyUser('正在檢索台灣門牌候選位置...', 'info');
     try {
-        const response = await fetcher(apiUrl);
-        const data = await response.json();
-        const sorted = filterAndSortTaiwanCandidates(data?.candidates || [], center);
-        const evaluation = evaluateAddressCandidates(sorted, query);
-        lastAddressCandidates = sorted.map(c => Object.assign({}, c, { query }));
+        const hasTwCounty = hasTaiwanCountyPrefix(normalizedQuery);
+        const hasExplicitCityOrCounty = hasTwCounty || /^[\u4e00-\u9fff]{2,3}[市縣]/.test(normalizedQuery);
+        const sortCenter = hasExplicitCityOrCounty ? center : KEELUNG_SEARCH_CENTER;
+        let strategyUsed = 'direct';
+        let relaxed = false;
+        let relaxedQuery = '';
+        let sorted = [];
+
+        if (hasExplicitCityOrCounty) {
+            const raw = await fetchArcGisCandidates(normalizedQuery, center, opts.distance);
+            sorted = filterAndSortTaiwanCandidates(raw, center, normalizedQuery);
+            if (sorted.length === 0 && hasTwCounty) {
+                for (const rq of buildRelaxedAddressQueries(normalizedQuery)) {
+                    const relaxedRaw = await fetchArcGisCandidates(rq, center, opts.distance);
+                    const relaxedSorted = filterAndSortTaiwanCandidates(relaxedRaw, center, rq);
+                    if (relaxedSorted.length > 0) {
+                        sorted = relaxedSorted;
+                        relaxed = true;
+                        relaxedQuery = rq;
+                        strategyUsed = 'relaxed';
+                        break;
+                    }
+                }
+            }
+        } else {
+            // 策略 A（基隆市/新北市前綴）與策略 B（基隆中心 + 加大 distance）平行查詢
+            strategyUsed = 'prefix+keelung_bias';
+            const expandedDist = Math.max(Number(opts.distance) || 0, ARCGIS_EXPANDED_DISTANCE);
+            const specs = [
+                ...PREFERRED_JURISDICTION_PREFIXES.map(prefix => ({
+                    q: `${prefix}${normalizedQuery}`,
+                    c: KEELUNG_SEARCH_CENTER,
+                    d: ARCGIS_DEFAULT_DISTANCE
+                })),
+                {
+                    q: normalizedQuery,
+                    c: KEELUNG_SEARCH_CENTER,
+                    d: expandedDist
+                }
+            ];
+            const mergedRaw = await runBatch(specs);
+            sorted = filterAndSortTaiwanCandidates(mergedRaw, KEELUNG_SEARCH_CENTER, normalizedQuery);
+
+            // 策略 C：仍無結果時放寬查詢（去巷弄號查路名+巷或純路名）
+            if (sorted.length === 0) {
+                for (const rq of buildRelaxedAddressQueries(normalizedQuery)) {
+                    const relaxedSpecs = [
+                        ...PREFERRED_JURISDICTION_PREFIXES.map(prefix => ({
+                            q: `${prefix}${rq}`,
+                            c: KEELUNG_SEARCH_CENTER,
+                            d: ARCGIS_DEFAULT_DISTANCE
+                        })),
+                        {
+                            q: rq,
+                            c: KEELUNG_SEARCH_CENTER,
+                            d: expandedDist
+                        }
+                    ];
+                    const relaxedRaw = await runBatch(relaxedSpecs);
+                    const relaxedSorted = filterAndSortTaiwanCandidates(relaxedRaw, KEELUNG_SEARCH_CENTER, rq);
+                    if (relaxedSorted.length > 0) {
+                        sorted = relaxedSorted;
+                        relaxed = true;
+                        relaxedQuery = rq;
+                        strategyUsed = 'relaxed';
+                        break;
+                    }
+                }
+            }
+        }
+
+        const evaluation = evaluateAddressCandidates(sorted, normalizedQuery, { relaxed, relaxedQuery, strategyUsed });
+        lastAddressCandidates = sorted.map(c => Object.assign({}, c, { query: normalizedQuery }));
 
         if (container) {
-            container.innerHTML = renderAddressCandidatesHtml(query, evaluation);
+            container.innerHTML = renderAddressCandidatesHtml(normalizedQuery, evaluation);
         }
 
         if (evaluation.action === 'LOCATE' && evaluation.selected) {
             const s = evaluation.selected;
-            performExternalLocation(s.lat, s.lng, query, s.address, s.typeLabel, s.score, '🏠 台灣門牌定位');
+            performExternalLocation(s.lat, s.lng, normalizedQuery, s.address, s.typeLabel, s.score, '🏠 台灣門牌定位');
             notifyUser(`門牌定位成功：${s.address}`, 'success');
         } else if (evaluation.action === 'LIST') {
             notifyUser(`找到 ${sorted.length} 筆台灣候選地址，請點選確認`, 'info');
@@ -1800,10 +1978,10 @@ _globalScope.searchExternalAddress = async function (query, options) {
                 switchWorkspaceTab('search', true);
             }
         }
-        return { url: apiUrl, evaluation };
+        return { url: apiUrl, normalizedQuery, strategyUsed, sortCenter, evaluation };
     } catch (error) {
         notifyUser('外部門牌搜尋服務連線失敗', 'error');
-        return { url: apiUrl, error: error.message || String(error) };
+        return { url: apiUrl, normalizedQuery, error: error.message || String(error) };
     }
 };
 
@@ -2756,6 +2934,11 @@ if (typeof module !== 'undefined' && module.exports) {
         queryNlscParcelApis,
         searchParcelLocation,
         isWithinTaiwanBounds,
+        KEELUNG_SEARCH_CENTER,
+        normalizeAddressQuery,
+        hasTaiwanCountyPrefix,
+        extractRoadNameFromQuery,
+        buildRelaxedAddressQueries,
         buildArcGisGeocodeUrl,
         filterAndSortTaiwanCandidates,
         evaluateAddressCandidates,
