@@ -1,7 +1,7 @@
 /* sw.js - NoPower Field GIS Service Worker (Offline App Shell + Explicit Offline Tile Cache) */
 'use strict';
 
-const SW_VERSION = '1.0.0';
+const SW_VERSION = '1.0.1';
 const APP_SHELL_CACHE = `nopower-shell-v${SW_VERSION}`;
 const VENDOR_CACHE = `nopower-vendor-v${SW_VERSION}`;
 // NOTE: OFFLINE_TILES_CACHE must NOT be deleted on SW version updates so downloaded packs persist.
@@ -58,7 +58,7 @@ const VENDOR_HOST_PATTERNS = [
 
 function isGoogleHost(hostname) {
     return /^mt\d*\.google\.com$/i.test(hostname) ||
-        /^maps\.googleapis\.com$/i ||
+        /^maps\.googleapis\.com$/i.test(hostname) ||
         /(^|\.)google\.com$/i.test(hostname);
 }
 
@@ -210,7 +210,7 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(
             (async () => {
                 const cache = await caches.open(OFFLINE_TILES_CACHE);
-                const cached = await cache.match(key);
+                const cached = await cache.match(key, { ignoreVary: true });
                 if (cached) return cached;
                 return fetch(req);
             })()
@@ -223,7 +223,7 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(
             (async () => {
                 const cache = await caches.open(VENDOR_CACHE);
-                const cached = await cache.match(req);
+                const cached = await cache.match(req, { ignoreVary: true });
                 const networkPromise = fetch(req).then(async (resp) => {
                     if (resp && (resp.ok || resp.type === 'opaque')) {
                         try { await cache.put(req, resp.clone()); } catch (e) {}
@@ -251,7 +251,8 @@ self.addEventListener('fetch', (event) => {
         event.respondWith(
             (async () => {
                 const cache = await caches.open(VENDOR_CACHE);
-                const cached = await cache.match(req, { ignoreSearch: false });
+                const cached = (await cache.match(req, { ignoreSearch: false, ignoreVary: true })) ||
+                    (await cache.match(req.url, { ignoreVary: true }));
                 if (cached) return cached;
                 try {
                     const fresh = await fetch(req, { mode: 'cors', redirect: 'follow' });
@@ -262,7 +263,7 @@ self.addEventListener('fetch', (event) => {
                     }
                     return fresh;
                 } catch (e) {
-                    const fallback = await cache.match(req, { ignoreSearch: true });
+                    const fallback = await cache.match(req, { ignoreSearch: true, ignoreVary: true });
                     if (fallback) return fallback;
                     throw e;
                 }
@@ -285,17 +286,20 @@ self.addEventListener('fetch', (event) => {
                         return clean;
                     }
                     if (isNav) {
-                        return (await cache.match('./index.html')) || (await cache.match('./')) || fresh;
+                        return (await cache.match('./index.html', { ignoreVary: true })) ||
+                            (await cache.match('./', { ignoreVary: true })) || fresh;
                     }
                     return fresh;
                 } catch (e) {
-                    const cached = await cache.match(req, { ignoreSearch: isNav });
+                    const cached = await cache.match(req, { ignoreSearch: isNav, ignoreVary: true });
                     if (cached) return cached;
                     if (isNav) {
-                        return (await cache.match('./index.html')) || (await cache.match('./')) || new Response('<h1>離線中</h1><p>尚未快取主頁面，請先於有網路時開啟一次。</p>', {
-                            status: 503,
-                            headers: { 'Content-Type': 'text/html; charset=utf-8' }
-                        });
+                        return (await cache.match('./index.html', { ignoreVary: true })) ||
+                            (await cache.match('./', { ignoreVary: true })) ||
+                            new Response('<h1>離線中</h1><p>尚未快取主頁面，請先於有網路時開啟一次。</p>', {
+                                status: 503,
+                                headers: { 'Content-Type': 'text/html; charset=utf-8' }
+                            });
                     }
                     throw e;
                 }

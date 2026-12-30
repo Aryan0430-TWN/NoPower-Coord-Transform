@@ -260,6 +260,29 @@ async function main() {
         assert.ok(swSrc.includes('SKIP_WAITING'));
         assert.ok(swSrc.includes('isGoogleHost'));
         assert.ok(swSrc.includes("if (key === OFFLINE_TILES_CACHE) return Promise.resolve();"));
+
+        // Evaluate sw.js in sandbox to verify host/tile predicates directly
+        const sandbox = {
+            URL,
+            console,
+            self: {
+                addEventListener() {},
+                location: { origin: 'https://aryan0430-twn.github.io' }
+            }
+        };
+        vm.createContext(sandbox);
+        vm.runInContext(swSrc, sandbox);
+        assert.equal(sandbox.isGoogleHost('aryan0430-twn.github.io'), false);
+        assert.equal(sandbox.isGoogleHost('wmts.nlsc.gov.tw'), false);
+        assert.equal(sandbox.isGoogleHost('tiles.rudymap.tw'), false);
+        assert.equal(sandbox.isGoogleHost('cdn.sheetjs.com'), false);
+        assert.equal(sandbox.isGoogleHost('mt1.google.com'), true);
+        assert.equal(sandbox.isGoogleHost('maps.googleapis.com'), true);
+        assert.equal(sandbox.isGoogleHost('www.google.com'), true);
+        assert.equal(sandbox.isVendorHost('cdn.sheetjs.com'), true);
+        assert.equal(sandbox.isAllowedOfflineTileUrl(new URL('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/16/28039/54931')), true);
+        assert.equal(sandbox.isAllowedOfflineTileUrl(new URL('https://tiles.rudymap.tw/latest/16/54931/28039.png')), true);
+        assert.equal(sandbox.normalizeTileCacheKey('https://b.tile.opentopomap.org/15/27465/14019.png?retry=1'), 'https://a.tile.opentopomap.org/15/27465/14019.png');
     });
 
     await test('search_addon.js offline guards return explicit OFFLINE without network call', async () => {
