@@ -320,7 +320,10 @@
                     <section class="bento-section offline-map-section" id="offlineMapPanel" aria-label="離線地圖下載與管理">
                         <div class="bento-section-head">
                             <h3>📦 離線地圖下載與管理</h3>
-                            <span class="meta-tag">Cache Storage</span>
+                            <div class="offline-head-tags">
+                                <span id="offlineBoundsBadge" class="meta-tag offline-bounds-badge hidden">自訂範圍</span>
+                                <span class="meta-tag">Cache Storage</span>
+                            </div>
                         </div>
                         <p class="offline-help-note">
                             預載指定範圍圖磚至本機，沒網路時仍可瀏覽電子地圖與魯地圖。<strong>Google 圖資依條款不提供整批離線快取。</strong>
@@ -329,8 +332,10 @@
                         <div class="offline-preset-row">
                             <button type="button" class="btn-ghost-pill" id="btnOfflineUseCurrent">⌖ 套用目前地圖範圍</button>
                             <button type="button" class="btn-ghost-pill" id="btnOfflineUseDefault">↺ 預設基隆轄區</button>
-                            <button type="button" class="btn-ghost-pill" id="btnOfflinePreviewBounds">👁️ 預覽範圍</button>
+                            <button type="button" class="btn-ghost-pill" id="btnOfflinePreviewBounds">📐 框選調整範圍</button>
+                            <button type="button" class="btn-ghost-pill" id="btnOfflineResetBounds">↩️ 恢復預設範圍</button>
                         </div>
+                        <div id="offlineBoxHint" class="offline-box-hint hidden" role="status">💡 框選模式：拖曳四角或四邊中點調整範圍，拖曳框內整框移動；放開自動保存。</div>
 
                         <div class="offline-bbox-grid">
                             <label class="offline-field">
@@ -649,6 +654,20 @@
                 </details>
             </div>
         </section>
+
+        <!-- Offline Map Interactive Box Selection HUD -->
+        <div id="offlineBoxSelectHud" class="offline-box-hud glass-surface hidden" role="region" aria-label="離線地圖框選提示">
+            <div class="offline-hud-info">
+                <div class="offline-hud-hint">📐 拖角落/邊調整 · 拖框內移動</div>
+                <div class="offline-hud-est" id="offlineHudEstimate">預估 —</div>
+                <div class="offline-hud-bbox" id="offlineHudBounds">—</div>
+            </div>
+            <div class="offline-hud-actions">
+                <button type="button" id="btnOfflineHudReset" class="btn-ghost-pill">↺ 恢復預設</button>
+                <button type="button" id="btnOfflineHudClose" class="btn-ghost-pill">✕ 隱藏</button>
+                <button type="button" id="btnOfflineHudDone" class="btn-lime btn-sm-pill">✓ 完成</button>
+            </div>
+        </div>
 
         <!-- PWA Update & Offline Status Banners -->
         <div class="pwa-banner-stack" aria-live="polite">

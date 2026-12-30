@@ -11,6 +11,7 @@
     const OFFLINE_TILES_CACHE = 'nopower-offline-tiles-v1';
     const PACKS_STORAGE_KEY = 'packs_v1';
     const PACKS_LS_FALLBACK_KEY = 'nopower_offline_packs_v1';
+    const CUSTOM_BOUNDS_STORAGE_KEY = 'nopower_offline_custom_bounds_v1';
 
     // Default Keelung Taipower jurisdiction bounding box
     const DEFAULT_OFFLINE_BOUNDS = {
@@ -19,6 +20,7 @@
         north: 25.20,
         east: 121.85
     };
+    const MIN_BOUNDS_SPAN_DEG = 0.002;
     const DEFAULT_MIN_ZOOM = 12;
     const DEFAULT_MAX_ZOOM = 17;
     const MIN_ALLOWED_ZOOM = 10;
@@ -118,6 +120,91 @@
             west: Number(west.toFixed(6)),
             north: Number(north.toFixed(6)),
             east: Number(east.toFixed(6))
+        };
+    }
+
+    function applyBoundsHandleDrag(bounds, handleType, targetLatLng, minSpan = MIN_BOUNDS_SPAN_DEG) {
+        const nb = normalizeBounds(bounds);
+        if (!nb || !targetLatLng || typeof targetLatLng !== 'object') return nb;
+        const lat = Number(targetLatLng.lat);
+        const lng = Number(targetLatLng.lng);
+        if (!Number.isFinite(lat) || !Number.isFinite(lng)) return nb;
+
+        const span = Number.isFinite(Number(minSpan)) && Number(minSpan) > 0
+            ? Number(minSpan)
+            : MIN_BOUNDS_SPAN_DEG;
+        const maxLat = 85.0511;
+        const minLat = -85.0511;
+        const maxLng = 180;
+        const minLng = -180;
+
+        let south = nb.south;
+        let north = nb.north;
+        let west = nb.west;
+        let east = nb.east;
+
+        const type = String(handleType || '').toLowerCase();
+        if (type.includes('n')) {
+            north = Math.max(south + span, Math.min(maxLat, lat));
+        }
+        if (type.includes('s')) {
+            south = Math.min(north - span, Math.max(minLat, lat));
+        }
+        if (type.includes('e')) {
+            east = Math.max(west + span, Math.min(maxLng, lng));
+        }
+        if (type.includes('w')) {
+            west = Math.min(east - span, Math.max(minLng, lng));
+        }
+
+        return normalizeBounds({ south, west, north, east });
+    }
+
+    function applyBoundsTranslate(startBounds, deltaLat, deltaLng) {
+        const nb = normalizeBounds(startBounds);
+        if (!nb) return null;
+        let dLat = Number(deltaLat);
+        let dLng = Number(deltaLng);
+        if (!Number.isFinite(dLat)) dLat = 0;
+        if (!Number.isFinite(dLng)) dLng = 0;
+
+        const latLimit = 85.0511;
+        const lngLimit = 180;
+
+        if (nb.south + dLat < -latLimit) {
+            dLat = -latLimit - nb.south;
+        } else if (nb.north + dLat > latLimit) {
+            dLat = latLimit - nb.north;
+        }
+
+        if (nb.west + dLng < -lngLimit) {
+            dLng = -lngLimit - nb.west;
+        } else if (nb.east + dLng > lngLimit) {
+            dLng = lngLimit - nb.east;
+        }
+
+        return normalizeBounds({
+            south: nb.south + dLat,
+            north: nb.north + dLat,
+            west: nb.west + dLng,
+            east: nb.east + dLng
+        });
+    }
+
+    function getBoundsHandlePositions(bounds) {
+        const nb = normalizeBounds(bounds);
+        if (!nb) return null;
+        const midLat = (nb.south + nb.north) / 2;
+        const midLng = (nb.west + nb.east) / 2;
+        return {
+            nw: { lat: nb.north, lng: nb.west },
+            n: { lat: nb.north, lng: midLng },
+            ne: { lat: nb.north, lng: nb.east },
+            e: { lat: midLat, lng: nb.east },
+            se: { lat: nb.south, lng: nb.east },
+            s: { lat: nb.south, lng: midLng },
+            sw: { lat: nb.south, lng: nb.west },
+            w: { lat: midLat, lng: nb.west }
         };
     }
 
@@ -369,6 +456,63 @@
             }
         }
         return list;
+    }
+
+    function resolveStorage(storageOverride) {
+        if (storageOverride && typeof storageOverride.getItem === 'function') {
+            return storageOverride;
+        }
+        if (typeof localStorage !== 'undefined') {
+            return localStorage;
+        }
+        return null;
+    }
+
+    function loadSavedOfflineBounds(storageOverride) {
+        const store = resolveStorage(storageOverride);
+        if (!store) return null;
+        try {
+            const raw = store.getItem(CUSTOM_BOUNDS_STORAGE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            return normalizeBounds(parsed);
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function saveCustomOfflineBounds(bounds, storageOverride) {
+        const nb = normalizeBounds(bounds);
+        if (!nb) return null;
+        const store = resolveStorage(storageOverride);
+        if (store && typeof store.setItem === 'function') {
+            try {
+                store.setItem(CUSTOM_BOUNDS_STORAGE_KEY, JSON.stringify({
+                    south: nb.south,
+                    west: nb.west,
+                    north: nb.north,
+                    east: nb.east
+                }));
+            } catch (e) {
+                // ignore storage quota errors
+            }
+        }
+        return nb;
+    }
+
+    function clearCustomOfflineBounds(storageOverride) {
+        const store = resolveStorage(storageOverride);
+        if (store && typeof store.removeItem === 'function') {
+            try {
+                store.removeItem(CUSTOM_BOUNDS_STORAGE_KEY);
+            } catch (e) {
+                // ignore
+            }
+        }
+    }
+
+    function getInitialOfflineBounds(storageOverride) {
+        return loadSavedOfflineBounds(storageOverride) || Object.assign({}, DEFAULT_OFFLINE_BOUNDS);
     }
 
     /* ------------------------------------------------------------------------
@@ -759,12 +903,36 @@
     let _userTriggeredSwUpdate = false;
     let _activeBaseLayerName = '國土測繪通用電子地圖';
     let _previewRectLayer = null;
+    let _previewRectActive = false;
+    let _mobileBoxSelectMode = false;
+    let _handleLayerGroup = null;
+    let _handleMarkers = {};
+    let _dragSession = null;
+    let _lastBoundsDragEndAt = 0;
+    let _lastTouchDragEndAt = 0;
+    let _overlayObserversBound = false;
     let _coverageLayerGroup = null;
     let _showCoverageBounds = false;
     let _pendingHighWarnConfirmed = false;
 
+    const HANDLE_TYPES = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+    const CORNER_HANDLE_SET = new Set(['nw', 'ne', 'se', 'sw']);
+    const RECT_PANE_NAME = 'offlineRectPane';
+    const HANDLE_PANE_NAME = 'offlineHandlePane';
+
     function getMapRef() {
         return typeof currentMap !== 'undefined' ? currentMap : null;
+    }
+
+    function isBoundsDragging() {
+        return Boolean(_dragSession) || (Date.now() - _lastBoundsDragEndAt < 350);
+    }
+
+    function updateBoundsBadgeUI(hasCustom) {
+        const badge = document.getElementById('offlineBoundsBadge');
+        if (!badge) return;
+        const show = hasCustom !== undefined ? Boolean(hasCustom) : Boolean(loadSavedOfflineBounds());
+        badge.classList.toggle('hidden', !show);
     }
 
     function readFormBounds() {
@@ -775,9 +943,10 @@
         return { south: s, north: n, west: w, east: e };
     }
 
-    function writeFormBounds(bounds) {
+    function writeFormBounds(bounds, options) {
+        const opts = options || {};
         const nb = normalizeBounds(bounds);
-        if (!nb) return;
+        if (!nb) return null;
         const setVal = (id, v) => {
             const el = document.getElementById(id);
             if (el) el.value = v.toFixed(4);
@@ -787,8 +956,16 @@
         setVal('offlineMinLng', nb.west);
         setVal('offlineMaxLng', nb.east);
         _pendingHighWarnConfirmed = false;
-        refreshEstimateUI();
-        if (_previewRectLayer) updatePreviewRect();
+        if (opts.persist) {
+            saveCustomOfflineBounds(nb);
+            updateBoundsBadgeUI(true);
+        }
+        const est = refreshEstimateUI();
+        updateHudReadout(nb, est);
+        if (!opts.skipRectUpdate && _previewRectActive) {
+            updatePreviewRect();
+        }
+        return nb;
     }
 
     function readFormZooms() {
@@ -868,44 +1045,442 @@
         return est;
     }
 
-    function updatePreviewRect() {
+    function updateHudReadout(bounds, est) {
+        const estEl = document.getElementById('offlineHudEstimate');
+        const bboxEl = document.getElementById('offlineHudBounds');
+        const nb = normalizeBounds(bounds || readFormBounds());
+        if (bboxEl && nb) {
+            bboxEl.textContent = `${nb.south.toFixed(4)}–${nb.north.toFixed(4)} / ${nb.west.toFixed(4)}–${nb.east.toFixed(4)}`;
+        }
+        if (estEl) {
+            const effEst = est || (nb ? estimateOfflinePack(nb, readFormZooms().minZoom, readFormZooms().maxZoom, readFormLayers()) : null);
+            if (effEst && effEst.valid) {
+                estEl.textContent = `預估 ${effEst.totalTiles.toLocaleString()} 張 · 約 ${formatBytes(effEst.estimatedBytes)}`;
+            } else if (effEst && effEst.error) {
+                estEl.textContent = effEst.error;
+            }
+        }
+    }
+
+    function ensureOverlayPanes(map) {
+        if (!map || typeof map.getPane !== 'function') return;
+        if (!map.getPane(RECT_PANE_NAME)) {
+            const pane = map.createPane(RECT_PANE_NAME);
+            pane.style.zIndex = '615';
+        }
+        if (!map.getPane(HANDLE_PANE_NAME)) {
+            const pane = map.createPane(HANDLE_PANE_NAME);
+            pane.style.zIndex = '625';
+        }
+    }
+
+    function clientPointToLatLng(map, clientX, clientY) {
+        const container = map.getContainer();
+        const rect = container.getBoundingClientRect();
+        const point = L.point(clientX - rect.left, clientY - rect.top);
+        return map.containerPointToLatLng(point);
+    }
+
+    function stopPropagationQuiet(e) {
+        if (e && typeof e.stopPropagation === 'function') e.stopPropagation();
+    }
+
+    function finishActiveDrag(commitPersist) {
+        if (!_dragSession) return;
+        const s = _dragSession;
+        _dragSession = null;
+
+        if (s.kind === 'touch') {
+            window.removeEventListener('touchmove', s.onMove);
+            window.removeEventListener('touchend', s.onEnd);
+            window.removeEventListener('touchcancel', s.onCancel);
+            _lastTouchDragEndAt = Date.now();
+        } else {
+            window.removeEventListener('mousemove', s.onMove);
+            window.removeEventListener('mouseup', s.onEnd);
+        }
+
+        if (s.activeEl) s.activeEl.classList.remove('is-dragging');
+        if (typeof document !== 'undefined') {
+            document.body.classList.remove('offline-bounds-dragging');
+        }
+
         const map = getMapRef();
-        if (!map || typeof L === 'undefined') return;
-        const nb = normalizeBounds(readFormBounds());
-        if (!nb) return;
+        if (map && s.mapDraggingWasEnabled && map.dragging && typeof map.dragging.enable === 'function') {
+            map.dragging.enable();
+        }
+
+        _lastBoundsDragEndAt = Date.now();
+
+        if (commitPersist && s.currentBounds) {
+            saveCustomOfflineBounds(s.currentBounds);
+            updateBoundsBadgeUI(true);
+            const est = refreshEstimateUI();
+            updateHudReadout(s.currentBounds, est);
+        }
+    }
+
+    function startBoundsDrag(e, handleType, activeEl) {
+        const map = getMapRef();
+        if (!map || typeof L === 'undefined' || !_previewRectActive) return;
+
+        const isTouch = e.type === 'touchstart';
+        if (isTouch) {
+            if (!e.touches || e.touches.length !== 1) return;
+        } else {
+            if (e.button !== 0) return;
+            if (Date.now() - _lastTouchDragEndAt < 400) return;
+        }
+
+        const startBounds = normalizeBounds(readFormBounds());
+        if (!startBounds) return;
+
+        // Abort any stale session first
+        finishActiveDrag(false);
+
+        if (typeof e.preventDefault === 'function') e.preventDefault();
+        if (typeof e.stopPropagation === 'function') e.stopPropagation();
+
+        const pt = isTouch ? e.touches[0] : e;
+        const startLatLng = clientPointToLatLng(map, pt.clientX, pt.clientY);
+        const mapDraggingWasEnabled = Boolean(map.dragging && typeof map.dragging.enabled === 'function' && map.dragging.enabled());
+        if (mapDraggingWasEnabled && typeof map.dragging.disable === 'function') {
+            map.dragging.disable();
+        }
+
+        if (activeEl) activeEl.classList.add('is-dragging');
+        document.body.classList.add('offline-bounds-dragging');
+
+        const session = {
+            kind: isTouch ? 'touch' : 'mouse',
+            handleType,
+            activeEl,
+            startBounds,
+            currentBounds: startBounds,
+            startLatLng,
+            mapDraggingWasEnabled,
+            onMove: null,
+            onEnd: null,
+            onCancel: null
+        };
+
+        const handleMove = (ev) => {
+            if (!_dragSession) return;
+            if (isTouch && (!ev.touches || ev.touches.length !== 1)) {
+                // Multi-touch pinch-zoom takes over cleanly
+                finishActiveDrag(true);
+                return;
+            }
+            if (typeof ev.preventDefault === 'function') ev.preventDefault();
+            if (typeof ev.stopPropagation === 'function') ev.stopPropagation();
+
+            const curPt = isTouch ? ev.touches[0] : ev;
+            const curLatLng = clientPointToLatLng(map, curPt.clientX, curPt.clientY);
+            const nextBounds = handleType === 'move'
+                ? applyBoundsTranslate(
+                    session.startBounds,
+                    curLatLng.lat - session.startLatLng.lat,
+                    curLatLng.lng - session.startLatLng.lng
+                )
+                : applyBoundsHandleDrag(session.startBounds, handleType, curLatLng);
+
+            if (!nextBounds) return;
+            session.currentBounds = nextBounds;
+            if (_previewRectLayer) {
+                _previewRectLayer.setBounds([[nextBounds.south, nextBounds.west], [nextBounds.north, nextBounds.east]]);
+            }
+            updateHandlePositions(nextBounds);
+            writeFormBounds(nextBounds, { persist: false, skipRectUpdate: true });
+        };
+
+        const handleEnd = (ev) => {
+            if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+            finishActiveDrag(true);
+        };
+
+        const handleCancel = () => {
+            finishActiveDrag(true);
+        };
+
+        session.onMove = handleMove;
+        session.onEnd = handleEnd;
+        session.onCancel = handleCancel;
+        _dragSession = session;
+
+        if (isTouch) {
+            window.addEventListener('touchmove', handleMove, { passive: false });
+            window.addEventListener('touchend', handleEnd, { passive: true });
+            window.addEventListener('touchcancel', handleCancel, { passive: true });
+        } else {
+            window.addEventListener('mousemove', handleMove);
+            window.addEventListener('mouseup', handleEnd);
+        }
+    }
+
+    function bindDragElement(el, handleType) {
+        if (!el || el._offlineDragBound) return;
+        el._offlineDragBound = true;
+        el.addEventListener('mousedown', (e) => startBoundsDrag(e, handleType, el));
+        el.addEventListener('touchstart', (e) => startBoundsDrag(e, handleType, el), { passive: false });
+        el.addEventListener('click', stopPropagationQuiet);
+        el.addEventListener('dblclick', (e) => {
+            e.preventDefault();
+            e.stopPropagation();
+        });
+    }
+
+    function ensurePreviewRectLayer(map, nb) {
+        ensureOverlayPanes(map);
         const leafletBounds = [[nb.south, nb.west], [nb.north, nb.east]];
         if (!_previewRectLayer) {
             _previewRectLayer = L.rectangle(leafletBounds, {
+                pane: RECT_PANE_NAME,
                 color: '#b8f33b',
                 weight: 2.5,
                 dashArray: '8, 6',
                 fillColor: '#b8f33b',
-                fillOpacity: 0.08,
-                interactive: false
-            }).addTo(map);
+                fillOpacity: 0.10,
+                interactive: true,
+                bubblingMouseEvents: false,
+                className: 'offline-preview-rect offline-preview-rect-editable'
+            });
         } else {
             _previewRectLayer.setBounds(leafletBounds);
-            if (!map.hasLayer(_previewRectLayer)) _previewRectLayer.addTo(map);
         }
+        if (!map.hasLayer(_previewRectLayer)) {
+            _previewRectLayer.addTo(map);
+        }
+        const rectEl = _previewRectLayer.getElement && _previewRectLayer.getElement();
+        if (rectEl) {
+            bindDragElement(rectEl, 'move');
+        }
+    }
+
+    function ensureHandleMarkers(map, nb) {
+        ensureOverlayPanes(map);
+        if (!_handleLayerGroup) {
+            _handleLayerGroup = L.layerGroup();
+        }
+        const positions = getBoundsHandlePositions(nb);
+        if (!positions) return;
+
+        for (const type of HANDLE_TYPES) {
+            const pos = positions[type];
+            let marker = _handleMarkers[type];
+            if (!marker) {
+                const kindCls = CORNER_HANDLE_SET.has(type) ? 'is-corner' : 'is-edge';
+                const icon = L.divIcon({
+                    className: 'offline-handle-icon',
+                    iconSize: [44, 44],
+                    iconAnchor: [22, 22],
+                    html: `<div class="offline-handle-hit ${kindCls} is-${type}" data-handle="${type}" aria-label="調整離線範圍 ${type.toUpperCase()}"><span class="offline-handle-knob"></span></div>`
+                });
+                marker = L.marker([pos.lat, pos.lng], {
+                    pane: HANDLE_PANE_NAME,
+                    icon,
+                    draggable: false,
+                    interactive: true,
+                    keyboard: false,
+                    bubblingMouseEvents: false
+                });
+                _handleMarkers[type] = marker;
+            } else {
+                marker.setLatLng([pos.lat, pos.lng]);
+            }
+            if (!_handleLayerGroup.hasLayer(marker)) {
+                _handleLayerGroup.addLayer(marker);
+            }
+        }
+
+        if (!map.hasLayer(_handleLayerGroup)) {
+            _handleLayerGroup.addTo(map);
+        }
+
+        for (const type of HANDLE_TYPES) {
+            const marker = _handleMarkers[type];
+            const rootEl = marker && marker.getElement && marker.getElement();
+            const hitEl = rootEl ? rootEl.querySelector('.offline-handle-hit') : null;
+            if (hitEl) bindDragElement(hitEl, type);
+        }
+    }
+
+    function updateHandlePositions(nb) {
+        const positions = getBoundsHandlePositions(nb);
+        if (!positions) return;
+        for (const type of HANDLE_TYPES) {
+            const marker = _handleMarkers[type];
+            if (marker && positions[type]) {
+                marker.setLatLng([positions[type].lat, positions[type].lng]);
+            }
+        }
+    }
+
+    function setRectInteractiveState(editable) {
+        if (!_previewRectLayer) return;
+        const rectEl = _previewRectLayer.getElement && _previewRectLayer.getElement();
+        if (editable) {
+            _previewRectLayer.setStyle({ fillOpacity: 0.10, opacity: 1 });
+            if (rectEl) {
+                rectEl.style.pointerEvents = 'auto';
+                rectEl.classList.add('offline-preview-rect-editable');
+                bindDragElement(rectEl, 'move');
+            }
+        } else {
+            _previewRectLayer.setStyle({ fillOpacity: 0.03, opacity: 0.45 });
+            if (rectEl) {
+                rectEl.style.pointerEvents = 'none';
+                rectEl.classList.remove('offline-preview-rect-editable', 'is-dragging');
+            }
+        }
+    }
+
+    function syncSelectionOverlayState() {
+        const map = getMapRef();
+        const btn = document.getElementById('btnOfflinePreviewBounds');
+        const hint = document.getElementById('offlineBoxHint');
+        const hud = document.getElementById('offlineBoxSelectHud');
+        const layersPane = document.getElementById('wsPaneLayers');
+        const sidebar = document.getElementById('mapSidebar');
+
+        const isLayersTabActive = Boolean(layersPane && layersPane.classList.contains('active'));
+        const isSidebarCollapsed = Boolean(sidebar && sidebar.classList.contains('collapsed'));
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 960;
+        const isMobileDrawerOpen = Boolean(document.body && document.body.classList.contains('mobile-drawer-open'));
+
+        if (!_previewRectActive || !isLayersTabActive) {
+            _previewRectActive = false;
+            _mobileBoxSelectMode = false;
+            finishActiveDrag(false);
+            if (map) {
+                if (_previewRectLayer && map.hasLayer(_previewRectLayer)) map.removeLayer(_previewRectLayer);
+                if (_handleLayerGroup && map.hasLayer(_handleLayerGroup)) map.removeLayer(_handleLayerGroup);
+            }
+            if (hud) hud.classList.add('hidden');
+            if (hint) hint.classList.add('hidden');
+            if (btn) {
+                btn.classList.remove('active');
+                btn.textContent = '📐 框選調整範圍';
+            }
+            return;
+        }
+
+        const nb = normalizeBounds(readFormBounds());
+        if (!nb) return;
+
+        if (isSidebarCollapsed) {
+            finishActiveDrag(false);
+            if (map && _handleLayerGroup && map.hasLayer(_handleLayerGroup)) {
+                map.removeLayer(_handleLayerGroup);
+            }
+            if (hud) hud.classList.add('hidden');
+            if (hint) hint.classList.add('hidden');
+            if (map) {
+                ensurePreviewRectLayer(map, nb);
+                setRectInteractiveState(false);
+            }
+            if (btn) btn.classList.add('active');
+            return;
+        }
+
+        if (isMobile && (isMobileDrawerOpen || !_mobileBoxSelectMode)) {
+            finishActiveDrag(false);
+            if (map && _handleLayerGroup && map.hasLayer(_handleLayerGroup)) {
+                map.removeLayer(_handleLayerGroup);
+            }
+            if (hud) hud.classList.add('hidden');
+            if (hint) hint.classList.remove('hidden');
+            if (map) {
+                ensurePreviewRectLayer(map, nb);
+                setRectInteractiveState(false);
+            }
+            if (btn) {
+                btn.classList.add('active');
+                btn.textContent = '📐 回到地圖框選';
+            }
+            return;
+        }
+
+        // Active editing mode (desktop with open sidebar on layers tab, OR mobile in box-select mode with drawer closed)
+        if (map && typeof L !== 'undefined') {
+            ensurePreviewRectLayer(map, nb);
+            setRectInteractiveState(true);
+            ensureHandleMarkers(map, nb);
+        }
+        updateHudReadout(nb);
+        if (hud) hud.classList.remove('hidden');
+        if (hint) hint.classList.remove('hidden');
+        if (btn) {
+            btn.classList.add('active');
+            btn.textContent = isMobile ? '📐 回到地圖框選' : '✓ 隱藏框選';
+        }
+    }
+
+    function fitMapToOfflineBounds(bounds) {
+        const map = getMapRef();
+        const nb = normalizeBounds(bounds || readFormBounds());
+        if (!map || !nb || typeof L === 'undefined') return;
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 960;
+        try {
+            if (isMobile) {
+                map.fitBounds([[nb.south, nb.west], [nb.north, nb.east]], {
+                    paddingTopLeft: [32, 175],
+                    paddingBottomRight: [32, 145]
+                });
+            } else {
+                const sidebar = document.getElementById('mapSidebar');
+                const leftPad = sidebar && !sidebar.classList.contains('collapsed') ? 400 : 60;
+                map.fitBounds([[nb.south, nb.west], [nb.north, nb.east]], {
+                    paddingTopLeft: [leftPad, 80],
+                    paddingBottomRight: [80, 60]
+                });
+            }
+        } catch (e) {}
+    }
+
+    function updatePreviewRect() {
+        const map = getMapRef();
+        if (!map || typeof L === 'undefined' || !_previewRectActive) return;
+        const nb = normalizeBounds(readFormBounds());
+        if (!nb) return;
+        ensurePreviewRectLayer(map, nb);
+        updateHandlePositions(nb);
+        updateHudReadout(nb);
+        syncSelectionOverlayState();
     }
 
     function togglePreviewRect() {
         const map = getMapRef();
-        const btn = document.getElementById('btnOfflinePreviewBounds');
         if (!map || typeof L === 'undefined') return;
-        if (_previewRectLayer && map.hasLayer(_previewRectLayer)) {
-            map.removeLayer(_previewRectLayer);
-            if (btn) btn.classList.remove('active');
-        } else {
-            updatePreviewRect();
-            const nb = normalizeBounds(readFormBounds());
-            if (nb) {
-                try {
-                    map.fitBounds([[nb.south, nb.west], [nb.north, nb.east]], { padding: [36, 36] });
-                } catch (e) {}
-            }
-            if (btn) btn.classList.add('active');
+        const isMobile = typeof window !== 'undefined' && window.innerWidth < 960;
+
+        if (isMobile) {
+            _previewRectActive = true;
+            _mobileBoxSelectMode = true;
+            document.body.classList.remove('mobile-drawer-open');
+            syncSelectionOverlayState();
+            fitMapToOfflineBounds();
+            return;
         }
+
+        _previewRectActive = !_previewRectActive;
+        syncSelectionOverlayState();
+        if (_previewRectActive) {
+            fitMapToOfflineBounds();
+        }
+    }
+
+    function bindOverlayObservers() {
+        if (_overlayObserversBound || typeof MutationObserver === 'undefined') return;
+        _overlayObserversBound = true;
+        const observer = new MutationObserver(() => {
+            syncSelectionOverlayState();
+        });
+        const sidebar = document.getElementById('mapSidebar');
+        const layersPane = document.getElementById('wsPaneLayers');
+        if (sidebar) observer.observe(sidebar, { attributes: true, attributeFilter: ['class'] });
+        if (layersPane) observer.observe(layersPane, { attributes: true, attributeFilter: ['class'] });
+        if (document.body) observer.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+        window.addEventListener('resize', syncSelectionOverlayState);
     }
 
     async function refreshStorageInfoUI() {
@@ -1200,11 +1775,26 @@
     /* ------------------------------------------------------------------------
      * Initialization
      * ---------------------------------------------------------------------- */
+    function resetBoundsToDefaultOnly() {
+        clearCustomOfflineBounds();
+        updateBoundsBadgeUI(false);
+        writeFormBounds(DEFAULT_OFFLINE_BOUNDS, { persist: false });
+        if (_previewRectActive) {
+            updatePreviewRect();
+            fitMapToOfflineBounds(DEFAULT_OFFLINE_BOUNDS);
+        }
+        notify('已恢復預設範圍（基隆轄區）', 'info');
+    }
+
     function initOfflineMapUI() {
         if (typeof document === 'undefined') return;
 
         populateZoomSelects();
-        writeFormBounds(DEFAULT_OFFLINE_BOUNDS);
+        const savedBounds = loadSavedOfflineBounds();
+        const initialBounds = savedBounds || getInitialOfflineBounds();
+        writeFormBounds(initialBounds, { persist: false, skipRectUpdate: true });
+        updateBoundsBadgeUI(Boolean(savedBounds));
+        bindOverlayObservers();
         renderPacksListUI();
         updateOfflineStatusBar();
 
@@ -1214,21 +1804,36 @@
             if (getMapRef() || mapCheckCount++ > 40) {
                 clearInterval(mapCheckTimer);
                 bindMapEvents();
+                syncSelectionOverlayState();
             }
         }, 150);
 
-        // Input listeners for live estimate
-        ['offlineMinLat', 'offlineMaxLat', 'offlineMinLng', 'offlineMaxLng', 'offlineMinZoom', 'offlineMaxZoom', 'offlineLayerEmap', 'offlineLayerRudy', 'offlineLayerTopo'].forEach((id) => {
-            document.getElementById(id)?.addEventListener('input', () => {
+        // Numeric bbox inputs: live estimate + preview rect + persist custom bounds
+        ['offlineMinLat', 'offlineMaxLat', 'offlineMinLng', 'offlineMaxLng'].forEach((id) => {
+            const onBboxEdit = () => {
                 _pendingHighWarnConfirmed = false;
-                refreshEstimateUI();
-                if (_previewRectLayer && getMapRef()?.hasLayer(_previewRectLayer)) updatePreviewRect();
-            });
-            document.getElementById(id)?.addEventListener('change', () => {
+                const nb = normalizeBounds(readFormBounds());
+                if (nb) {
+                    saveCustomOfflineBounds(nb);
+                    updateBoundsBadgeUI(true);
+                }
+                const est = refreshEstimateUI();
+                updateHudReadout(nb, est);
+                if (_previewRectActive) updatePreviewRect();
+            };
+            document.getElementById(id)?.addEventListener('input', onBboxEdit);
+            document.getElementById(id)?.addEventListener('change', onBboxEdit);
+        });
+
+        // Zoom & layer inputs: live estimate + HUD readout
+        ['offlineMinZoom', 'offlineMaxZoom', 'offlineLayerEmap', 'offlineLayerRudy', 'offlineLayerTopo'].forEach((id) => {
+            const onOptionEdit = () => {
                 _pendingHighWarnConfirmed = false;
-                refreshEstimateUI();
-                if (_previewRectLayer && getMapRef()?.hasLayer(_previewRectLayer)) updatePreviewRect();
-            });
+                const est = refreshEstimateUI();
+                updateHudReadout(readFormBounds(), est);
+            };
+            document.getElementById(id)?.addEventListener('input', onOptionEdit);
+            document.getElementById(id)?.addEventListener('change', onOptionEdit);
         });
 
         document.getElementById('btnOfflineUseCurrent')?.addEventListener('click', () => {
@@ -1240,21 +1845,51 @@
                 west: b.getWest(),
                 north: b.getNorth(),
                 east: b.getEast()
-            });
+            }, { persist: true });
             notify('已套用目前地圖視野範圍', 'info');
         });
 
         document.getElementById('btnOfflineUseDefault')?.addEventListener('click', () => {
-            writeFormBounds(DEFAULT_OFFLINE_BOUNDS);
+            clearCustomOfflineBounds();
+            updateBoundsBadgeUI(false);
             const minSel = document.getElementById('offlineMinZoom');
             const maxSel = document.getElementById('offlineMaxZoom');
             if (minSel) minSel.value = String(DEFAULT_MIN_ZOOM);
             if (maxSel) maxSel.value = String(DEFAULT_MAX_ZOOM);
-            refreshEstimateUI();
+            writeFormBounds(DEFAULT_OFFLINE_BOUNDS, { persist: false });
+            if (_previewRectActive) fitMapToOfflineBounds(DEFAULT_OFFLINE_BOUNDS);
             notify('已重設為基隆轄區預設範圍（z12–z17）', 'info');
         });
 
+        document.getElementById('btnOfflineResetBounds')?.addEventListener('click', resetBoundsToDefaultOnly);
+        document.getElementById('btnOfflineHudReset')?.addEventListener('click', resetBoundsToDefaultOnly);
+
         document.getElementById('btnOfflinePreviewBounds')?.addEventListener('click', togglePreviewRect);
+
+        document.getElementById('btnOfflineHudClose')?.addEventListener('click', () => {
+            _previewRectActive = false;
+            _mobileBoxSelectMode = false;
+            syncSelectionOverlayState();
+        });
+
+        document.getElementById('btnOfflineHudDone')?.addEventListener('click', () => {
+            const isMobile = typeof window !== 'undefined' && window.innerWidth < 960;
+            _previewRectActive = false;
+            _mobileBoxSelectMode = false;
+            syncSelectionOverlayState();
+            if (isMobile) {
+                if (typeof window.switchWorkspaceTab === 'function') {
+                    window.switchWorkspaceTab('layers', true);
+                } else {
+                    const layerTab = document.querySelector('.ws-pill[data-ws-tab="layers"]');
+                    if (layerTab) layerTab.click();
+                    document.body.classList.add('mobile-drawer-open');
+                }
+                setTimeout(() => {
+                    document.getElementById('offlineMapPanel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 60);
+            }
+        });
 
         document.getElementById('btnStartOfflineDownload')?.addEventListener('click', () => handleStartDownload(false));
         document.getElementById('btnConfirmOfflineDownload')?.addEventListener('click', () => {
@@ -1396,6 +2031,8 @@
 
     return {
         OFFLINE_TILES_CACHE,
+        CUSTOM_BOUNDS_STORAGE_KEY,
+        MIN_BOUNDS_SPAN_DEG,
         DEFAULT_OFFLINE_BOUNDS,
         DEFAULT_MIN_ZOOM,
         DEFAULT_MAX_ZOOM,
@@ -1408,6 +2045,9 @@
         lngToTileX,
         latToTileY,
         normalizeBounds,
+        applyBoundsHandleDrag,
+        applyBoundsTranslate,
+        getBoundsHandlePositions,
         clampZoomRange,
         estimateOfflinePack,
         enumeratePackTiles,
@@ -1421,6 +2061,12 @@
         deleteAllOfflinePacks,
         loadPacksMetadata,
         savePacksMetadata,
+        loadSavedOfflineBounds,
+        saveCustomOfflineBounds,
+        clearCustomOfflineBounds,
+        getInitialOfflineBounds,
+        isBoundsDragging,
+        syncSelectionOverlayState,
         refreshPacksUI: renderPacksListUI,
         refreshEstimateUI,
         updateOfflineStatusBar,

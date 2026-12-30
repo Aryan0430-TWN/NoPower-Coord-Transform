@@ -306,6 +306,84 @@ async function main() {
         }
     });
 
+    await test('bounds handle drag: 4 corners change 2 edges, 4 edge midpoints change 1 edge, min-span prevents inversion', () => {
+        const base = { south: 25.05, west: 121.65, north: 25.20, east: 121.85 };
+
+        // Corners
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'nw', { lat: 25.25, lng: 121.60 }), { south: 25.05, west: 121.60, north: 25.25, east: 121.85 });
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'ne', { lat: 25.25, lng: 121.92 }), { south: 25.05, west: 121.65, north: 25.25, east: 121.92 });
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'sw', { lat: 25.00, lng: 121.55 }), { south: 25.00, west: 121.55, north: 25.20, east: 121.85 });
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'se', { lat: 25.01, lng: 121.95 }), { south: 25.01, west: 121.65, north: 25.20, east: 121.95 });
+
+        // Edge midpoints
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'n', { lat: 25.24, lng: 121.70 }), { south: 25.05, west: 121.65, north: 25.24, east: 121.85 });
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 's', { lat: 25.02, lng: 121.70 }), { south: 25.02, west: 121.65, north: 25.20, east: 121.85 });
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'w', { lat: 25.10, lng: 121.50 }), { south: 25.05, west: 121.50, north: 25.20, east: 121.85 });
+        assert.deepEqual(offline.applyBoundsHandleDrag(base, 'e', { lat: 25.10, lng: 121.98 }), { south: 25.05, west: 121.65, north: 25.20, east: 121.98 });
+
+        // Inversion prevention / min span clamp
+        const clampedN = offline.applyBoundsHandleDrag(base, 'n', { lat: 24.0, lng: 121.75 });
+        assert.ok(clampedN.north - clampedN.south >= offline.MIN_BOUNDS_SPAN_DEG - 1e-6);
+        assert.equal(clampedN.south, base.south);
+
+        const clampedW = offline.applyBoundsHandleDrag(base, 'w', { lat: 25.1, lng: 123.0 });
+        assert.ok(clampedW.east - clampedW.west >= offline.MIN_BOUNDS_SPAN_DEG - 1e-6);
+        assert.equal(clampedW.east, base.east);
+    });
+
+    await test('bounds translate & handle positions preserve span and clamp cleanly at world limits', () => {
+        const base = { south: 25.05, west: 121.65, north: 25.20, east: 121.85 };
+        const moved = offline.applyBoundsTranslate(base, 0.05, -0.10);
+        assert.deepEqual(moved, { south: 25.10, west: 121.55, north: 25.25, east: 121.75 });
+        assert.ok(Math.abs((moved.north - moved.south) - (base.north - base.south)) < 1e-6);
+        assert.ok(Math.abs((moved.east - moved.west) - (base.east - base.west)) < 1e-6);
+
+        const clampedWorld = offline.applyBoundsTranslate(base, 90, 90);
+        assert.ok(Math.abs(clampedWorld.north - 85.0511) < 1e-4);
+        assert.ok(Math.abs((clampedWorld.north - clampedWorld.south) - (base.north - base.south)) < 1e-4);
+        assert.ok(Math.abs(clampedWorld.east - 180) < 1e-4);
+        assert.ok(Math.abs((clampedWorld.east - clampedWorld.west) - (base.east - base.west)) < 1e-4);
+
+        const pos = offline.getBoundsHandlePositions(base);
+        assert.deepEqual(pos.nw, { lat: 25.20, lng: 121.65 });
+        assert.deepEqual(pos.n, { lat: 25.20, lng: 121.75 });
+        assert.deepEqual(pos.ne, { lat: 25.20, lng: 121.85 });
+        assert.deepEqual(pos.e, { lat: 25.125, lng: 121.85 });
+        assert.deepEqual(pos.se, { lat: 25.05, lng: 121.85 });
+        assert.deepEqual(pos.s, { lat: 25.05, lng: 121.75 });
+        assert.deepEqual(pos.sw, { lat: 25.05, lng: 121.65 });
+        assert.deepEqual(pos.w, { lat: 25.125, lng: 121.65 });
+    });
+
+    await test('custom offline bounds persistence: save, load, corrupt fallback, clear', () => {
+        const map = new Map();
+        const storage = {
+            getItem: (k) => (map.has(k) ? map.get(k) : null),
+            setItem: (k, v) => map.set(k, String(v)),
+            removeItem: (k) => map.delete(k)
+        };
+
+        assert.equal(offline.loadSavedOfflineBounds(storage), null);
+        assert.deepEqual(offline.getInitialOfflineBounds(storage), offline.DEFAULT_OFFLINE_BOUNDS);
+
+        const custom = { south: 25.01, west: 121.48, north: 25.29, east: 122.01 };
+        const saved = offline.saveCustomOfflineBounds(custom, storage);
+        assert.deepEqual(saved, custom);
+        assert.deepEqual(offline.loadSavedOfflineBounds(storage), custom);
+        assert.deepEqual(offline.getInitialOfflineBounds(storage), custom);
+
+        // Corrupt JSON gracefully falls back to default
+        storage.setItem(offline.CUSTOM_BOUNDS_STORAGE_KEY, '{not-json');
+        assert.equal(offline.loadSavedOfflineBounds(storage), null);
+        assert.deepEqual(offline.getInitialOfflineBounds(storage), offline.DEFAULT_OFFLINE_BOUNDS);
+
+        // Clear restores default
+        offline.saveCustomOfflineBounds(custom, storage);
+        offline.clearCustomOfflineBounds(storage);
+        assert.equal(offline.loadSavedOfflineBounds(storage), null);
+        assert.deepEqual(offline.getInitialOfflineBounds(storage), offline.DEFAULT_OFFLINE_BOUNDS);
+    });
+
     console.log('\n============================================================');
     console.log(`離線地圖測試總結：共 ${passed + failed} 項，通過 ${passed} 項，失敗 ${failed} 項`);
     console.log('============================================================');

@@ -24,6 +24,7 @@ function syncSidebarBodyClasses() {
     document.body.classList.toggle('desktop-sidebar-collapsed', isDesktop && collapsed);
     document.body.classList.toggle('mobile-sidebar-collapsed', !isDesktop && collapsed);
     syncMapControlsVisibility();
+    window.NoPowerOffline?.syncSelectionOverlayState?.();
 }
 
 function setWorkspacePanelCollapsed(collapsed, options = {}) {
@@ -382,10 +383,15 @@ function bindMapTapAutoCollapse(map) {
         if (!target || !(target instanceof Element)) return true;
         return Boolean(target.closest(
             '.leaflet-control-container, .leaflet-control, .leaflet-popup, .leaflet-tooltip, ' +
+            '.offline-handle-hit, .offline-preview-rect-editable, #offlineBoxSelectHud, ' +
             '#mapSidebar, #navBottomSheet, #quickMapControls, #mobileBottomSheet, ' +
             '#toggleSidebarBtn, #quickGuideModal, .custom-context-menu, .toast-container, ' +
             '#offlineStatusBar, #pwaUpdateBanner, .pwa-banner-stack'
         ));
+    }
+
+    function isOfflineBoundsDragActive() {
+        return Boolean(window.NoPowerOffline?.isBoundsDragging?.());
     }
 
     function isNavPickModeActive() {
@@ -429,7 +435,8 @@ function bindMapTapAutoCollapse(map) {
             moved: false,
             multiTouch: false,
             ignored: isIgnoredMapTapTarget(e.target),
-            startedInPickMode: isNavPickModeActive()
+            startedInPickMode: isNavPickModeActive(),
+            startedInOfflineDrag: isOfflineBoundsDragActive()
         };
     }, { passive: true });
 
@@ -449,14 +456,14 @@ function bindMapTapAutoCollapse(map) {
     mapEl.addEventListener('touchend', (e) => {
         const g = touchGesture;
         touchGesture = null;
-        if (!g || g.moved || g.multiTouch || g.ignored || g.startedInPickMode) return;
+        if (!g || g.moved || g.multiTouch || g.ignored || g.startedInPickMode || g.startedInOfflineDrag) return;
         if (!e.changedTouches || e.changedTouches.length !== 1) return;
         const t = e.changedTouches[0];
         const dist = Math.hypot(t.clientX - g.x, t.clientY - g.y);
         const elapsed = Date.now() - g.time;
         if (dist > MAP_TAP_MAX_MOVE_PX || elapsed >= MAP_TAP_MAX_DURATION_MS) return;
         if (isMapDragging || Date.now() - lastDragEndAt < 250) return;
-        if (isNavPickModeActive() || isIgnoredMapTapTarget(e.target)) return;
+        if (isNavPickModeActive() || isOfflineBoundsDragActive() || isIgnoredMapTapTarget(e.target)) return;
         lastTouchTapAt = Date.now();
         hideContextMenu();
         collapsePanelsOnMapTap();
@@ -474,7 +481,8 @@ function bindMapTapAutoCollapse(map) {
             time: Date.now(),
             moved: false,
             ignored: isIgnoredMapTapTarget(e.target),
-            startedInPickMode: isNavPickModeActive()
+            startedInPickMode: isNavPickModeActive(),
+            startedInOfflineDrag: isOfflineBoundsDragActive()
         };
     });
 
@@ -497,8 +505,8 @@ function bindMapTapAutoCollapse(map) {
         const g = mouseGesture;
         mouseGesture = null;
         if (e._navPickConsumed || isIgnoredMapTapTarget(e.target)) return;
-        if (g && (g.moved || g.ignored || g.startedInPickMode || Math.hypot(e.clientX - g.x, e.clientY - g.y) > MAP_TAP_MAX_MOVE_PX)) return;
-        if (isMapDragging || Date.now() - lastDragEndAt < 250 || isNavPickModeActive()) return;
+        if (g && (g.moved || g.ignored || g.startedInPickMode || g.startedInOfflineDrag || Math.hypot(e.clientX - g.x, e.clientY - g.y) > MAP_TAP_MAX_MOVE_PX)) return;
+        if (isMapDragging || Date.now() - lastDragEndAt < 250 || isNavPickModeActive() || isOfflineBoundsDragActive()) return;
         hideContextMenu();
         collapsePanelsOnMapTap();
     });
