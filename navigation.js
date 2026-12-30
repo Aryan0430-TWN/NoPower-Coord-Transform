@@ -1296,6 +1296,7 @@ function deleteSavedTrack(trackId, storageOverride) {
         if (!mapClickHandler) {
             mapClickHandler = (e) => {
                 if (!state.panelOpen || !state.pickRole || !e || !e.latlng) return;
+                if (e.originalEvent) e.originalEvent._navPickConsumed = true;
                 const role = state.pickRole;
                 exitPickMode({ skipRender: true });
                 if (role === 'origin') {
@@ -1478,7 +1479,7 @@ function deleteSavedTrack(trackId, storageOverride) {
             state.originalBaseLayer = null;
             state.switchedToRudyMap = false;
 
-            document.body.classList.remove('nav-mode-active', 'nav-pick-mode');
+            document.body.classList.remove('nav-mode-active', 'nav-pick-mode', 'nav-panel-collapsed');
             const toggleBtn = document.getElementById('btnToggleNav');
             if (toggleBtn) {
                 toggleBtn.classList.remove('active');
@@ -1486,6 +1487,7 @@ function deleteSavedTrack(trackId, storageOverride) {
             }
             const sheet = document.getElementById('navBottomSheet');
             if (sheet) sheet.classList.add('hidden');
+            window.syncMapControlsVisibility?.();
         } else {
             renderNavUI();
         }
@@ -1605,6 +1607,7 @@ function deleteSavedTrack(trackId, storageOverride) {
             state.pickSnapshot = {
                 sidebarWasCollapsed: sidebar ? sidebar.classList.contains('collapsed') : false,
                 bodyHadDesktopCollapsed: document.body.classList.contains('desktop-sidebar-collapsed'),
+                bodyHadMobileCollapsed: document.body.classList.contains('mobile-sidebar-collapsed'),
                 bodyHadMobileDrawerOpen: document.body.classList.contains('mobile-drawer-open')
             };
         }
@@ -1636,8 +1639,10 @@ function deleteSavedTrack(trackId, storageOverride) {
                 sidebar.classList.toggle('collapsed', Boolean(snap.sidebarWasCollapsed));
             }
             document.body.classList.toggle('desktop-sidebar-collapsed', Boolean(snap.bodyHadDesktopCollapsed));
+            document.body.classList.toggle('mobile-sidebar-collapsed', Boolean(snap.bodyHadMobileCollapsed));
             document.body.classList.toggle('mobile-drawer-open', Boolean(snap.bodyHadMobileDrawerOpen));
         }
+        window.syncMapControlsVisibility?.();
 
         if (!skipRender) renderNavUI();
     }
@@ -1814,12 +1819,15 @@ function deleteSavedTrack(trackId, storageOverride) {
         if (!sheet) return;
         if (!state.panelOpen) {
             sheet.classList.add('hidden');
+            document.body.classList.remove('nav-panel-collapsed');
+            window.syncMapControlsVisibility?.();
             return;
         }
         sheet.classList.remove('hidden');
         const isPicking = Boolean(state.pickRole);
         sheet.classList.toggle('nav-picking-minimized', isPicking);
         sheet.classList.toggle('nav-collapsed', !isPicking && state.collapsed);
+        document.body.classList.toggle('nav-panel-collapsed', Boolean(!isPicking && state.collapsed));
 
         const pickBar = document.getElementById('navPickBar');
         const pickBarText = document.getElementById('navPickBarText');
@@ -1867,9 +1875,13 @@ function deleteSavedTrack(trackId, storageOverride) {
         // 收合時的一行摘要
         const summaryEl = document.getElementById('navCompactSummary');
         if (summaryEl) {
-            const routePart = state.route ? ` · 路線 ${formatDistance(state.route.distance)}` : '';
-            const climbPart = state.route && Number.isFinite(state.route.ascent) ? ` (+${Math.round(state.route.ascent)}m)` : '';
-            summaryEl.textContent = `直線 ${distStr} · ${brgStr}${routePart}${climbPart}`;
+            if (!state.target) {
+                summaryEl.textContent = '尚未設定終點';
+            } else {
+                const routePart = state.route ? ` · 路線 ${formatDistance(state.route.distance)}` : '';
+                const climbPart = state.route && Number.isFinite(state.route.ascent) ? ` (+${Math.round(state.route.ascent)}m)` : '';
+                summaryEl.textContent = `直線 ${distStr} · ${brgStr}${routePart}${climbPart}`;
+            }
         }
 
         // Banners
@@ -1941,7 +1953,9 @@ function deleteSavedTrack(trackId, storageOverride) {
             }
         }
 
-        // 主數據
+        // 主數據（未設定終點時隱藏三格）
+        const metricsGrid = document.getElementById('navMetricsGrid');
+        if (metricsGrid) metricsGrid.classList.toggle('hidden', !state.target);
         const distEl = document.getElementById('navDistanceVal');
         const bearEl = document.getElementById('navBearingVal');
         const etaEl = document.getElementById('navEtaVal');
@@ -2048,6 +2062,8 @@ function deleteSavedTrack(trackId, storageOverride) {
             if (restoreWrap) restoreWrap.classList.toggle('hidden', !canRestore);
             if (restoreLabel && canRestore) restoreLabel.textContent = `切回原底圖「${state.originalBaseLayer}」`;
         }
+
+        window.syncMapControlsVisibility?.();
     }
 
     function bindHeaderCollapseGestures() {

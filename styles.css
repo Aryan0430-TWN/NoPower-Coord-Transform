@@ -336,10 +336,15 @@ code {
 }
 
 .workspace-panel.collapsed ~ .floating-reopen-btn,
-body.desktop-sidebar-collapsed .floating-reopen-btn {
+body.desktop-sidebar-collapsed .floating-reopen-btn,
+body.mobile-sidebar-collapsed .floating-reopen-btn {
     display: inline-flex;
     align-items: center;
     gap: 6px;
+}
+
+body.all-panels-collapsed .leaflet-bottom.leaflet-left {
+    display: none !important;
 }
 
 /* ---- Left Workspace Panel (Desktop Docked Bento / Mobile Floating Top Omni-Bar) ---- */
@@ -355,6 +360,10 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
     flex-direction: column;
     overflow: hidden;
     transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.2s ease;
+}
+
+.workspace-panel.more-menu-open {
+    overflow: visible;
 }
 
 @media (min-width: 960px) {
@@ -431,6 +440,61 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
     align-items: center;
     gap: 6px;
     flex-shrink: 0;
+}
+
+.ws-more-menu-wrap {
+    position: relative;
+}
+
+.ws-more-dropdown {
+    position: absolute;
+    top: calc(100% + 6px);
+    right: 0;
+    min-width: 210px;
+    padding: 6px;
+    border-radius: 16px;
+    z-index: 1200;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.ws-more-stat-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border: 1px solid var(--accent-border);
+    font-size: 0.82rem;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.ws-more-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: 0.85rem;
+    font-weight: 700;
+    cursor: pointer;
+    text-align: left;
+    transition: background 0.15s ease, border-color 0.15s ease;
+}
+
+.ws-more-item:hover {
+    background: var(--glass-hover);
+    border-color: var(--border-subtle);
 }
 
 .stat-pill {
@@ -511,10 +575,21 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
 /* ---- Navigation Pill Tabs ---- */
 .ws-nav-pills {
     display: grid;
-    grid-template-columns: repeat(4, 1fr);
+    grid-template-columns: 1fr 1fr 1fr auto;
     gap: 5px;
     padding: 0 14px 10px 14px;
     border-bottom: 1px solid var(--border-subtle);
+}
+
+.ws-pill-secondary {
+    min-width: 38px;
+    padding: 8px 10px;
+    opacity: 0.85;
+}
+
+.ws-pill-secondary.active,
+.ws-pill-secondary:hover {
+    opacity: 1;
 }
 
 .ws-pill {
@@ -1117,6 +1192,40 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
     margin-top: 10px;
 }
 
+.map-utility-row:first-child {
+    margin-top: 0;
+}
+
+.layers-advanced-summary {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    list-style: none;
+}
+
+.layers-advanced-summary::-webkit-details-marker {
+    display: none;
+}
+
+.layers-advanced-arrow {
+    display: inline-block;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    transition: transform 0.18s ease;
+}
+
+.layers-advanced-details[open] > .layers-advanced-summary .layers-advanced-arrow {
+    transform: rotate(90deg);
+}
+
+.layers-advanced-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 10px 12px 10px;
+    border-top: 1px solid var(--border-subtle);
+}
+
 /* Upload & Saved Lists */
 .compact-upload {
     border: 1.5px dashed var(--border-strong);
@@ -1644,9 +1753,16 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
 }
 
 @media (max-width: 959px) {
-    .desktop-only-btn,
-    .floating-reopen-btn {
+    .desktop-only-btn {
         display: none !important;
+    }
+
+    .floating-reopen-btn {
+        top: 12px;
+        left: 12px;
+        min-height: 42px;
+        padding: 8px 14px;
+        z-index: 1010;
     }
 
     .toast-container {
@@ -1669,9 +1785,19 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
         width: auto;
         max-height: calc(100dvh - 20px);
         border-radius: 20px;
-        transform: none !important;
-        opacity: 1 !important;
-        pointer-events: auto !important;
+        transform: none;
+        opacity: 1;
+        pointer-events: auto;
+    }
+
+    .workspace-panel.collapsed {
+        transform: translateY(calc(-100% - 24px)) !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
+    }
+
+    body.mobile-sidebar-collapsed .right-thumb-controls {
+        top: 12px;
     }
 
     .ws-brand-bar {
@@ -1687,8 +1813,7 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
         font-size: 0.96rem;
     }
 
-    .ws-subtitle,
-    .stat-pill {
+    .ws-subtitle {
         display: none;
     }
 
@@ -1958,7 +2083,13 @@ body.desktop-sidebar-collapsed .floating-reopen-btn {
         right: auto;
         width: min(92vw, 440px);
         max-width: 92vw;
-        transform: translateX(-50%) !important;
+        transform: translateX(-50%);
+    }
+
+    .workspace-panel.collapsed {
+        transform: translate(-50%, calc(-100% - 24px)) !important;
+        opacity: 0 !important;
+        pointer-events: none !important;
     }
 
     .ws-drawer-body {
@@ -2576,7 +2707,13 @@ body.desktop-sidebar-collapsed .nav-bottom-sheet {
     }
 
     body.nav-mode-active .leaflet-bottom.leaflet-left {
-        display: none;
+        bottom: auto;
+        top: 174px;
+        left: 10px;
+    }
+
+    body.nav-mode-active.mobile-sidebar-collapsed .leaflet-bottom.leaflet-left {
+        top: 64px;
     }
 
     body.nav-mode-active .toast-container {

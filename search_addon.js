@@ -2358,6 +2358,7 @@ function switchWorkspaceTab(tabKey, openMobileDrawer) {
 
     if (tabKey === 'saved') renderSavedPaneUI();
     if (openMobileDrawer && typeof window !== 'undefined' && window.innerWidth < 960) {
+        window.setWorkspacePanelCollapsed?.(false, { skipRestoreDrawer: true });
         document.body.classList.add('mobile-drawer-open');
     }
 }
@@ -2608,6 +2609,46 @@ function initSearchAddonDOM() {
         }
     }
 
+    const closeMoreMenu = () => {
+        document.getElementById('wsMoreMenu')?.classList.add('hidden');
+        document.getElementById('mapSidebar')?.classList.remove('more-menu-open');
+        document.getElementById('btnMoreMenu')?.setAttribute('aria-expanded', 'false');
+    };
+
+    document.getElementById('btnMoreMenu')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const menu = document.getElementById('wsMoreMenu');
+        const btn = document.getElementById('btnMoreMenu');
+        const sidebar = document.getElementById('mapSidebar');
+        if (!menu || !btn) return;
+        const willOpen = menu.classList.contains('hidden');
+        menu.classList.toggle('hidden', !willOpen);
+        sidebar?.classList.toggle('more-menu-open', willOpen);
+        btn.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    });
+
+    document.addEventListener('click', (e) => {
+        if (!e.target.closest('#wsMoreMenuWrap')) {
+            closeMoreMenu();
+        }
+    });
+
+    document.addEventListener('keydown', (e) => {
+        const menu = document.getElementById('wsMoreMenu');
+        if (e.key === 'Escape' && menu && !menu.classList.contains('hidden')) {
+            closeMoreMenu();
+        }
+    });
+
+    document.getElementById('btnOpenGuide')?.addEventListener('click', () => {
+        closeMoreMenu();
+    });
+
+    document.getElementById('btnMenuConverter')?.addEventListener('click', () => {
+        closeMoreMenu();
+        switchWorkspaceTab('converter', true);
+    });
+
     document.getElementById('btnThemeToggle')?.addEventListener('click', () => {
         const cur = document.documentElement.getAttribute('data-theme') || 'dark';
         const next = applyTheme(cur === 'dark' ? 'light' : 'dark', true);
@@ -2649,6 +2690,7 @@ function initSearchAddonDOM() {
     });
 
     document.getElementById('btnCloseMobileDrawer')?.addEventListener('click', () => {
+        window.clearSidebarDrawerRestore?.();
         document.body.classList.remove('mobile-drawer-open');
     });
 
@@ -2676,17 +2718,6 @@ function initSearchAddonDOM() {
         }
     });
 
-    // 同步桌機側欄收合 class，確保左下角 Leaflet 控制項位置自動避開側欄
-    document.getElementById('closeSidebarBtn')?.addEventListener('click', () => {
-        document.body.classList.add('desktop-sidebar-collapsed');
-    });
-    document.getElementById('toggleSidebarBtn')?.addEventListener('click', () => {
-        setTimeout(() => {
-            const isCol = document.getElementById('mapSidebar')?.classList.contains('collapsed');
-            document.body.classList.toggle('desktop-sidebar-collapsed', Boolean(isCol));
-        }, 10);
-    });
-
     // 監測國土測繪 WMTS 圖磚（若作業系統/瀏覽器缺少台灣政府 GPKI 憑證導致圖磚失敗，自動無縫切換至 Google 街道圖）
     setTimeout(() => {
         const emap = _globalScope.appBaseLayers?.['國土測繪通用電子地圖'];
@@ -2707,11 +2738,7 @@ function initSearchAddonDOM() {
         }
     }, 350);
 
-    // 4. 右側單手大按鈕圖層切換 + 面板圖層矩陣
-    document.getElementById('btnQuickEmap')?.addEventListener('click', () => setActiveBaseLayer('國土測繪通用電子地圖'));
-    document.getElementById('btnQuickSat')?.addEventListener('click', () => setActiveBaseLayer('Google 混合圖'));
-    document.getElementById('btnQuickCadas')?.addEventListener('click', () => toggleOverlayGroup('cadastral'));
-    document.getElementById('btnQuickGrid')?.addEventListener('click', () => toggleOverlayGroup('taipower'));
+    // 4. 右側 GPS 定位按鈕（底圖切換統一由左下 Leaflet 圖層控制操作，底層 setActiveBaseLayer / toggleOverlayGroup 保留供導航等功能呼叫）
     document.getElementById('btnQuickGps')?.addEventListener('click', () => {
         if (!navigator.geolocation) {
             notifyUser('此瀏覽器不支援 GPS 定位', 'error');

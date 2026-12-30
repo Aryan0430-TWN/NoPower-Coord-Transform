@@ -52,14 +52,29 @@
                     </div>
                 </div>
                 <div class="ws-top-utilities">
-                    <span class="stat-pill" title="累計已轉換筆數">⚡ <strong id="totalConverted">0</strong></span>
-                    <button type="button" id="btnThemeToggle" class="icon-pill-btn" title="切換深色 / 淺色高對比主題" aria-label="切換深色或淺色主題">
-                        <span id="themeToggleIcon">☀️</span>
-                        <span id="themeToggleLabel" class="icon-pill-text">淺色</span>
-                    </button>
-                    <button type="button" id="btnOpenGuide" class="icon-pill-btn" title="使用說明與輸入範例" aria-label="開啟使用說明">
-                        ❓
-                    </button>
+                    <div class="ws-more-menu-wrap" id="wsMoreMenuWrap">
+                        <button type="button" id="btnMoreMenu" class="icon-pill-btn" title="更多功能與設定" aria-label="更多功能與設定" aria-haspopup="true" aria-expanded="false" aria-controls="wsMoreMenu">
+                            ⋯
+                        </button>
+                        <div id="wsMoreMenu" class="ws-more-dropdown glass-surface hidden" role="menu" aria-label="更多功能選單">
+                            <div class="ws-more-stat-row" title="累計已轉換筆數">
+                                <span>⚡ 累計轉換</span>
+                                <strong id="totalConverted">0</strong>
+                            </div>
+                            <button type="button" id="btnThemeToggle" class="ws-more-item" role="menuitem" title="切換深色 / 淺色高對比主題" aria-label="切換深色或淺色主題">
+                                <span id="themeToggleIcon">☀️</span>
+                                <span class="ws-more-item-label">切換主題（<span id="themeToggleLabel">淺色</span>）</span>
+                            </button>
+                            <button type="button" id="btnOpenGuide" class="ws-more-item" role="menuitem" title="使用說明與輸入範例" aria-label="開啟使用說明">
+                                <span>❓</span>
+                                <span class="ws-more-item-label">使用說明</span>
+                            </button>
+                            <button type="button" id="btnMenuConverter" class="ws-more-item" role="menuitem" title="開啟座標轉換工具" aria-label="開啟座標轉換工具">
+                                <span>🔄</span>
+                                <span class="ws-more-item-label">座標轉換</span>
+                            </button>
+                        </div>
+                    </div>
                     <button type="button" id="closeSidebarBtn" class="icon-pill-btn desktop-only-btn" title="收合側欄放大地圖" aria-label="收合側欄">
                         ✕
                     </button>
@@ -77,7 +92,7 @@
                 </div>
             </div>
 
-            <!-- Navigation Pill Tabs (Desktop Sidebar Tabs & Mobile Drawer Switcher) -->
+            <!-- Navigation Pill Tabs (3 Primary Tabs + Secondary Converter Icon) -->
             <nav class="ws-nav-pills" role="tablist" aria-label="功能分頁">
                 <button type="button" class="ws-pill active" data-ws-tab="search" role="tab" aria-selected="true">
                     🔍 結果
@@ -85,11 +100,11 @@
                 <button type="button" class="ws-pill" data-ws-tab="saved" role="tab" aria-selected="false">
                     ⭐ 收藏
                 </button>
-                <button type="button" class="ws-pill" data-ws-tab="converter" role="tab" aria-selected="false">
-                    🔄 座標轉換
-                </button>
                 <button type="button" class="ws-pill" data-ws-tab="layers" role="tab" aria-selected="false">
                     🗂️ 圖層
+                </button>
+                <button type="button" id="btnSecondaryConverter" class="ws-pill ws-pill-secondary" data-ws-tab="converter" role="tab" aria-selected="false" title="座標轉換工具" aria-label="座標轉換工具">
+                    🔄
                 </button>
             </nav>
 
@@ -277,21 +292,6 @@
                 <!-- Pane 4: Map Layers, Custom Layers, Excel Batch & File Merge -->
                 <section id="wsPaneLayers" class="ws-pane" role="tabpanel">
                     <div class="bento-section">
-                        <div class="bento-section-head">
-                            <h3>🗺️ 底圖與專業疊圖控制</h3>
-                        </div>
-                        <div class="layer-chip-grid" id="panelLayerMatrix">
-                            <button type="button" class="layer-matrix-btn active" data-base-layer="國土測繪通用電子地圖">通用電子地圖</button>
-                            <button type="button" class="layer-matrix-btn" data-base-layer="Google 混合圖">衛星混合圖</button>
-                            <button type="button" class="layer-matrix-btn" data-base-layer="Google 衛星影像">純衛星影像</button>
-                            <button type="button" class="layer-matrix-btn" data-base-layer="Google 街道圖">Google 街道</button>
-                            <button type="button" class="layer-matrix-btn" data-base-layer="全球地形圖 (OpenTopoMap)">等高線地形</button>
-                            <button type="button" class="layer-matrix-btn" data-base-layer="魯地圖">魯地圖</button>
-                        </div>
-                        <div class="overlay-chip-grid" style="margin-top:8px;">
-                            <button type="button" class="overlay-matrix-btn" data-overlay-toggle="cadastral">📐 疊加地籍圖 + 段籍圖</button>
-                            <button type="button" class="overlay-matrix-btn" data-overlay-toggle="taipower">⚡ 疊加台電圖號格線</button>
-                        </div>
                         <div class="map-utility-row">
                             <button type="button" class="btn-ghost-pill" id="fitBoundsBtn">⊡ 適應全範圍</button>
                             <button type="button" class="btn-ghost-pill" id="clearMapBtn">🧹 清除標記圖層</button>
@@ -299,61 +299,69 @@
                         </div>
                     </div>
 
-                    <div class="bento-section" id="layerManagerContainer">
-                        <div class="bento-section-head">
-                            <h3>📁 已儲存自訂圖層</h3>
-                            <div style="display:flex; gap:6px;">
-                                <button type="button" class="btn-ghost-pill" id="btnExportLayers">💾 匯出</button>
-                                <button type="button" class="btn-ghost-pill" id="btnImportLayers">📂 匯入</button>
-                                <input type="file" id="layerFileInput" accept=".json" hidden>
+                    <details class="bento-details layers-advanced-details" id="layersAdvancedTools">
+                        <summary class="layers-advanced-summary">
+                            <span>🛠️ 進階工具</span>
+                            <span class="layers-advanced-arrow" aria-hidden="true">▸</span>
+                        </summary>
+                        <div class="layers-advanced-body">
+                            <div class="bento-section" id="layerManagerContainer">
+                                <div class="bento-section-head">
+                                    <h3>📁 已儲存自訂圖層</h3>
+                                    <div style="display:flex; gap:6px;">
+                                        <button type="button" class="btn-ghost-pill" id="btnExportLayers">💾 匯出</button>
+                                        <button type="button" class="btn-ghost-pill" id="btnImportLayers">📂 匯入</button>
+                                        <input type="file" id="layerFileInput" accept=".json" hidden>
+                                    </div>
+                                </div>
+                                <div id="layerListItems" class="saved-layers-stack"></div>
                             </div>
-                        </div>
-                        <div id="layerListItems" class="saved-layers-stack"></div>
-                    </div>
 
-                    <!-- Excel Multi-File Batch Conversion -->
-                    <div class="bento-section" id="panelExcel">
-                        <div class="bento-section-head">
-                            <h3>📊 Excel 多檔批次圖層堆疊</h3>
-                        </div>
-                        <div class="upload-zone compact-upload" id="uploadZone">
-                            <p style="margin-bottom:10px;">拖曳或選擇多個 <code>.xlsx / .xls / .csv</code> 自動轉座標並疊圖</p>
-                            <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" multiple hidden>
-                            <button type="button" class="btn-lime btn-sm-pill" id="selectFileBtn">選擇 Excel 檔案</button>
-                        </div>
-                        <div class="progress-panel hidden" id="progressPanel">
-                            <div class="progress-bar-wrapper"><div class="progress-bar" id="progressBar"></div></div>
-                            <p class="progress-text" id="progressText">準備中...</p>
-                        </div>
-                        <div class="results-panel hidden" id="resultsPanel">
-                            <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0;">
-                                <strong style="font-size:0.86rem;">✅ 轉換結果</strong>
-                                <button type="button" class="btn-ghost-pill" id="continueImportBtn">+ 繼續匯入</button>
-                            </div>
-                            <div id="batchResultsList" class="accordion-list"></div>
-                        </div>
-                    </div>
-
-                    <!-- Strict File Merge -->
-                    <details class="bento-details" id="panelMerge">
-                        <summary>📎 多檔 Excel / CSV 嚴格欄位合併工具</summary>
-                        <div class="bento-details-body">
-                            <div class="upload-zone compact-upload" id="mergeUploadZone">
-                                <p style="margin-bottom:10px;">上傳 2 個以上欄位順序相同之 Excel/CSV 合併為單檔</p>
-                                <input type="file" id="mergeFileInput" accept=".xlsx,.xls,.csv" multiple hidden>
-                                <button type="button" class="btn-outline-pill" id="selectMergeFilesBtn">選擇合併檔案</button>
-                            </div>
-                            <div class="hidden" id="mergePreview" style="margin-top:10px;">
-                                <div id="mergeFileList"></div>
-                                <div style="display:flex; gap:8px; margin-top:10px;">
-                                    <button type="button" class="btn-lime btn-sm-pill" id="mergeBtn" style="flex:1;">嚴格檢查並合併</button>
-                                    <button type="button" class="btn-ghost-pill" id="resetMergeBtn">重選</button>
+                            <!-- Excel Multi-File Batch Conversion -->
+                            <div class="bento-section" id="panelExcel">
+                                <div class="bento-section-head">
+                                    <h3>📊 Excel 多檔批次圖層堆疊</h3>
+                                </div>
+                                <div class="upload-zone compact-upload" id="uploadZone">
+                                    <p style="margin-bottom:10px;">拖曳或選擇多個 <code>.xlsx / .xls / .csv</code> 自動轉座標並疊圖</p>
+                                    <input type="file" id="fileInput" accept=".xlsx,.xls,.csv" multiple hidden>
+                                    <button type="button" class="btn-lime btn-sm-pill" id="selectFileBtn">選擇 Excel 檔案</button>
+                                </div>
+                                <div class="progress-panel hidden" id="progressPanel">
+                                    <div class="progress-bar-wrapper"><div class="progress-bar" id="progressBar"></div></div>
+                                    <p class="progress-text" id="progressText">準備中...</p>
+                                </div>
+                                <div class="results-panel hidden" id="resultsPanel">
+                                    <div style="display:flex; justify-content:space-between; align-items:center; margin:10px 0;">
+                                        <strong style="font-size:0.86rem;">✅ 轉換結果</strong>
+                                        <button type="button" class="btn-ghost-pill" id="continueImportBtn">+ 繼續匯入</button>
+                                    </div>
+                                    <div id="batchResultsList" class="accordion-list"></div>
                                 </div>
                             </div>
-                            <div class="hidden" id="mergeResult" style="margin-top:10px;">
-                                <p id="mergeResultText" style="font-size:0.85rem; margin-bottom:8px;"></p>
-                                <button type="button" class="btn-lime full-width-cta" id="downloadMergedBtn">📥 下載合併檔案</button>
-                            </div>
+
+                            <!-- Strict File Merge -->
+                            <details class="bento-details" id="panelMerge">
+                                <summary>📎 多檔 Excel / CSV 嚴格欄位合併工具</summary>
+                                <div class="bento-details-body">
+                                    <div class="upload-zone compact-upload" id="mergeUploadZone">
+                                        <p style="margin-bottom:10px;">上傳 2 個以上欄位順序相同之 Excel/CSV 合併為單檔</p>
+                                        <input type="file" id="mergeFileInput" accept=".xlsx,.xls,.csv" multiple hidden>
+                                        <button type="button" class="btn-outline-pill" id="selectMergeFilesBtn">選擇合併檔案</button>
+                                    </div>
+                                    <div class="hidden" id="mergePreview" style="margin-top:10px;">
+                                        <div id="mergeFileList"></div>
+                                        <div style="display:flex; gap:8px; margin-top:10px;">
+                                            <button type="button" class="btn-lime btn-sm-pill" id="mergeBtn" style="flex:1;">嚴格檢查並合併</button>
+                                            <button type="button" class="btn-ghost-pill" id="resetMergeBtn">重選</button>
+                                        </div>
+                                    </div>
+                                    <div class="hidden" id="mergeResult" style="margin-top:10px;">
+                                        <p id="mergeResultText" style="font-size:0.85rem; margin-bottom:8px;"></p>
+                                        <button type="button" class="btn-lime full-width-cta" id="downloadMergedBtn">📥 下載合併檔案</button>
+                                    </div>
+                                </div>
+                            </details>
                         </div>
                     </details>
                 </section>
@@ -365,24 +373,8 @@
             <span>⚡ 展開面板</span>
         </button>
 
-        <!-- Right-Side One-Hand Thumb Quick Layer Controls (Outdoor Field Ergonomics) -->
-        <div id="quickMapControls" class="right-thumb-controls" aria-label="常用圖層單手切換">
-            <button type="button" id="btnQuickEmap" class="thumb-map-btn active" title="國土測繪通用電子地圖">
-                <span class="thumb-icon">🗺️</span>
-                <span class="thumb-label">電子圖</span>
-            </button>
-            <button type="button" id="btnQuickSat" class="thumb-map-btn" title="衛星混合影像">
-                <span class="thumb-icon">🛰️</span>
-                <span class="thumb-label">衛星圖</span>
-            </button>
-            <button type="button" id="btnQuickCadas" class="thumb-map-btn" title="疊加國土測繪地籍圖與段籍圖">
-                <span class="thumb-icon">📐</span>
-                <span class="thumb-label">地籍圖</span>
-            </button>
-            <button type="button" id="btnQuickGrid" class="thumb-map-btn" title="疊加台電圖號格線">
-                <span class="thumb-icon">⚡</span>
-                <span class="thumb-label">台電格</span>
-            </button>
+        <!-- Right-Side One-Hand Thumb Controls (GPS & Navigation) -->
+        <div id="quickMapControls" class="right-thumb-controls" aria-label="定位與導航快捷控制">
             <button type="button" id="btnQuickGps" class="thumb-map-btn" title="GPS 定位目前所在位置">
                 <span class="thumb-icon">🎯</span>
                 <span class="thumb-label">定位我</span>
@@ -457,7 +449,7 @@
                 </div>
 
                 <!-- Main HUD metrics (large font for outdoor readability) -->
-                <div class="nav-metrics-grid">
+                <div id="navMetricsGrid" class="nav-metrics-grid hidden">
                     <div class="nav-metric-box nav-metric-primary">
                         <span class="nav-metric-label">直線距離</span>
                         <span class="nav-metric-val nav-metric-big" id="navDistanceVal">—</span>

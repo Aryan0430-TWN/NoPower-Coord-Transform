@@ -8,6 +8,59 @@ let totalConverted = 0;
 // For multiple batch processing
 let currentBatches = [];
 
+let _restoreMobileDrawerOnExpand = false;
+
+function syncMapControlsVisibility() {
+    const sidebar = document.getElementById('mapSidebar');
+    const leftExpanded = Boolean(sidebar && !sidebar.classList.contains('collapsed'));
+    const navState = window.NoPowerNav?.getState?.();
+    const navExpanded = Boolean(navState && navState.panelOpen && !navState.collapsed && !navState.pickRole);
+    document.body.classList.toggle('all-panels-collapsed', !leftExpanded && !navExpanded);
+}
+
+function syncSidebarBodyClasses() {
+    const collapsed = Boolean(document.getElementById('mapSidebar')?.classList.contains('collapsed'));
+    const isDesktop = window.innerWidth >= 960;
+    document.body.classList.toggle('desktop-sidebar-collapsed', isDesktop && collapsed);
+    document.body.classList.toggle('mobile-sidebar-collapsed', !isDesktop && collapsed);
+    syncMapControlsVisibility();
+}
+
+function setWorkspacePanelCollapsed(collapsed, options = {}) {
+    const sidebar = document.getElementById('mapSidebar');
+    if (!sidebar) return;
+    if (collapsed) {
+        const moreMenu = document.getElementById('wsMoreMenu');
+        const moreBtn = document.getElementById('btnMoreMenu');
+        if (moreMenu) moreMenu.classList.add('hidden');
+        sidebar.classList.remove('more-menu-open');
+        if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+
+        if (options.fromMapTap && window.innerWidth < 960) {
+            _restoreMobileDrawerOnExpand = document.body.classList.contains('mobile-drawer-open');
+        }
+        sidebar.classList.add('collapsed');
+        document.body.classList.remove('mobile-drawer-open');
+        syncSidebarBodyClasses();
+    } else {
+        sidebar.classList.remove('collapsed');
+        syncSidebarBodyClasses();
+        if (window.innerWidth < 960 && _restoreMobileDrawerOnExpand && !options.skipRestoreDrawer) {
+            document.body.classList.add('mobile-drawer-open');
+        }
+        _restoreMobileDrawerOnExpand = false;
+    }
+}
+
+function clearSidebarDrawerRestore() {
+    _restoreMobileDrawerOnExpand = false;
+}
+
+window.setWorkspacePanelCollapsed = setWorkspacePanelCollapsed;
+window.syncSidebarBodyClasses = syncSidebarBodyClasses;
+window.syncMapControlsVisibility = syncMapControlsVisibility;
+window.clearSidebarDrawerRestore = clearSidebarDrawerRestore;
+
 document.addEventListener('DOMContentLoaded', async () => {
     await initStorage();
     initTabs(); initUploadZone(); initMergeZone(); renderHistory(); updateStats(); initMap();
@@ -22,8 +75,12 @@ document.addEventListener('DOMContentLoaded', async () => {
     document.getElementById('clearMapBtn').addEventListener('click', clearAllLayers);
     document.getElementById('fitBoundsBtn').addEventListener('click', fitMapBounds);
     document.getElementById('fullscreenMapBtn').addEventListener('click', toggleMapFullscreen);
-    document.getElementById('toggleSidebarBtn').addEventListener('click', () => document.getElementById('mapSidebar').classList.toggle('collapsed'));
-    document.getElementById('closeSidebarBtn').addEventListener('click', () => document.getElementById('mapSidebar').classList.add('collapsed'));
+    document.getElementById('toggleSidebarBtn').addEventListener('click', () => {
+        const sb = document.getElementById('mapSidebar');
+        setWorkspacePanelCollapsed(!(sb && sb.classList.contains('collapsed')));
+    });
+    document.getElementById('closeSidebarBtn').addEventListener('click', () => setWorkspacePanelCollapsed(true));
+    window.addEventListener('resize', syncSidebarBodyClasses);
     document.getElementById('clearHistoryBtn').addEventListener('click', clearHistory);
     document.getElementById('copyBatchBtn').addEventListener('click', () => { navigator.clipboard.writeText(document.getElementById('batchOutput').value); showToast('已複製', 'success'); });
     document.getElementById('continueImportBtn').addEventListener('click', () => {
@@ -293,11 +350,9 @@ function initMap() {
     currentMap.on('movestart', hideContextMenu);
     currentMap.on('click', function () {
         hideContextMenu();
-        if (window.innerWidth < 960) {
-            document.getElementById('mapSidebar')?.classList.add('collapsed');
-            document.body.classList.remove('mobile-drawer-open');
-        }
     });
+    bindMapTapAutoCollapse(currentMap);
+    syncMapControlsVisibility();
 
     document.addEventListener('click', function (e) {
         if (contextMenuEl && !contextMenuEl.contains(e.target)) {
@@ -307,6 +362,145 @@ function initMap() {
 
     // 初始載入自訂圖層
     renderCustomLayers();
+}
+
+const MAP_TAP_MAX_MOVE_PX = 10;
+const MAP_TAP_MAX_DURATION_MS = 550;
+
+function bindMapTapAutoCollapse(map) {
+    if (!map) return;
+    const mapEl = map.getContainer();
+    if (!mapEl) return;
+
+    let isMapDragging = false;
+    let lastDragEndAt = 0;
+    let lastTouchTapAt = 0;
+    let touchGesture = null;
+    let mouseGesture = null;
+
+    function isIgnoredMapTapTarget(target) {
+        if (!target || !(target instanceof Element)) return true;
+        return Boolean(target.closest(
+            '.leaflet-control-container, .leaflet-control, .leaflet-popup, .leaflet-tooltip, ' +
+            '#mapSidebar, #navBottomSheet, #quickMapControls, #mobileBottomSheet, ' +
+            '#toggleSidebarBtn, #quickGuideModal, .custom-context-menu, .toast-container'
+        ));
+    }
+
+    function isNavPickModeActive() {
+        return Boolean(
+            document.body.classList.contains('nav-pick-mode') ||
+            window.NoPowerNav?.getState?.().pickRole
+        );
+    }
+
+    function collapsePanelsOnMapTap() {
+        const sidebar = document.getElementById('mapSidebar');
+        if (sidebar && !sidebar.classList.contains('collapsed')) {
+            setWorkspacePanelCollapsed(true, { fromMapTap: true });
+        }
+        const navState = window.NoPowerNav?.getState?.();
+        if (navState && navState.panelOpen && !navState.collapsed && !navState.pickRole) {
+            window.NoPowerNav.toggleCollapsed(true);
+        }
+        syncMapControlsVisibility();
+    }
+
+    map.on('dragstart', () => { isMapDragging = true; });
+    map.on('dragend', () => {
+        isMapDragging = false;
+        lastDragEndAt = Date.now();
+    });
+
+    mapEl.addEventListener('touchstart', (e) => {
+        if (e.touches.length !== 1) {
+            if (touchGesture) {
+                touchGesture.moved = true;
+                touchGesture.multiTouch = true;
+            }
+            return;
+        }
+        const t = e.touches[0];
+        touchGesture = {
+            x: t.clientX,
+            y: t.clientY,
+            time: Date.now(),
+            moved: false,
+            multiTouch: false,
+            ignored: isIgnoredMapTapTarget(e.target),
+            startedInPickMode: isNavPickModeActive()
+        };
+    }, { passive: true });
+
+    mapEl.addEventListener('touchmove', (e) => {
+        if (!touchGesture) return;
+        if (e.touches.length > 1) {
+            touchGesture.moved = true;
+            touchGesture.multiTouch = true;
+            return;
+        }
+        const t = e.touches[0];
+        if (Math.hypot(t.clientX - touchGesture.x, t.clientY - touchGesture.y) > MAP_TAP_MAX_MOVE_PX) {
+            touchGesture.moved = true;
+        }
+    }, { passive: true });
+
+    mapEl.addEventListener('touchend', (e) => {
+        const g = touchGesture;
+        touchGesture = null;
+        if (!g || g.moved || g.multiTouch || g.ignored || g.startedInPickMode) return;
+        if (!e.changedTouches || e.changedTouches.length !== 1) return;
+        const t = e.changedTouches[0];
+        const dist = Math.hypot(t.clientX - g.x, t.clientY - g.y);
+        const elapsed = Date.now() - g.time;
+        if (dist > MAP_TAP_MAX_MOVE_PX || elapsed >= MAP_TAP_MAX_DURATION_MS) return;
+        if (isMapDragging || Date.now() - lastDragEndAt < 250) return;
+        if (isNavPickModeActive() || isIgnoredMapTapTarget(e.target)) return;
+        lastTouchTapAt = Date.now();
+        hideContextMenu();
+        collapsePanelsOnMapTap();
+    }, { passive: true });
+
+    mapEl.addEventListener('touchcancel', () => {
+        touchGesture = null;
+    }, { passive: true });
+
+    mapEl.addEventListener('mousedown', (e) => {
+        if (e.button !== 0) return;
+        mouseGesture = {
+            x: e.clientX,
+            y: e.clientY,
+            time: Date.now(),
+            moved: false,
+            ignored: isIgnoredMapTapTarget(e.target),
+            startedInPickMode: isNavPickModeActive()
+        };
+    });
+
+    window.addEventListener('mousemove', (e) => {
+        if (!mouseGesture || mouseGesture.moved) return;
+        if (Math.hypot(e.clientX - mouseGesture.x, e.clientY - mouseGesture.y) > MAP_TAP_MAX_MOVE_PX) {
+            mouseGesture.moved = true;
+        }
+    }, { passive: true });
+
+    window.addEventListener('mouseup', (e) => {
+        if (!mouseGesture) return;
+        if (Math.hypot(e.clientX - mouseGesture.x, e.clientY - mouseGesture.y) > MAP_TAP_MAX_MOVE_PX) {
+            mouseGesture.moved = true;
+        }
+    }, { passive: true });
+
+    mapEl.addEventListener('click', (e) => {
+        if (Date.now() - lastTouchTapAt < 450) return;
+        const g = mouseGesture;
+        mouseGesture = null;
+        if (e._navPickConsumed || isIgnoredMapTapTarget(e.target)) return;
+        if (g && (g.moved || g.ignored || g.startedInPickMode || Math.hypot(e.clientX - g.x, e.clientY - g.y) > MAP_TAP_MAX_MOVE_PX)) return;
+        if (isMapDragging || Date.now() - lastDragEndAt < 250 || isNavPickModeActive()) return;
+        hideContextMenu();
+        collapsePanelsOnMapTap();
+    });
 }
 
 let contextMenuEl = null;
