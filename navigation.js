@@ -715,6 +715,7 @@ function deleteSavedTrack(trackId, storageOverride) {
         collapsed: false,
         followMode: true,
         pickRole: null,           // null | 'origin' | 'target'
+        pickSnapshot: null,       // 僅記於記憶體：暫存插圖釘前左側面板狀態，絕不覆寫 localStorage
         returnMode: false,
         hikingMode: true,
         hikingProvider: 'brouter',
@@ -1296,8 +1297,7 @@ function deleteSavedTrack(trackId, storageOverride) {
             mapClickHandler = (e) => {
                 if (!state.panelOpen || !state.pickRole || !e || !e.latlng) return;
                 const role = state.pickRole;
-                state.pickRole = null;
-                document.body.classList.remove('nav-pick-mode');
+                exitPickMode({ skipRender: true });
                 if (role === 'origin') {
                     setOrigin(e.latlng.lat, e.latlng.lng, `地圖起點 (${e.latlng.lat.toFixed(5)}, ${e.latlng.lng.toFixed(5)})`);
                     notify('已設定起點', 'success');
@@ -1326,11 +1326,11 @@ function deleteSavedTrack(trackId, storageOverride) {
                         ]);
                         if (latlng) {
                             if (state.pickRole === 'origin') {
-                                state.pickRole = null;
-                                document.body.classList.remove('nav-pick-mode');
+                                exitPickMode({ skipRender: true });
                                 setOrigin(latlng.lat, latlng.lng, `長按起點 (${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)})`);
                                 notify('已從長按設定起點', 'success');
                             } else {
+                                if (state.pickRole) exitPickMode({ skipRender: true });
                                 setTarget(latlng.lat, latlng.lng, `長按終點 (${latlng.lat.toFixed(5)}, ${latlng.lng.toFixed(5)})`);
                                 notify('已從長按設定終點', 'success');
                             }
@@ -1462,11 +1462,11 @@ function deleteSavedTrack(trackId, storageOverride) {
         updateTrackLayer();
 
         if (closePanel) {
+            exitPickMode({ skipRender: true });
             stopWatchPosition();
             clearTimeout(longPressTimer);
             clearNavMapLayers();
             state.panelOpen = false;
-            state.pickRole = null;
             state.routingInFlight = false;
             state.target = null;
             state.customOrigin = null;
@@ -1598,12 +1598,64 @@ function deleteSavedTrack(trackId, storageOverride) {
         notify(state.hikingMode ? '已開啟登山模式（偏好步道/小徑）' : '已切換為一般步行模式（OSRM）', 'info');
     }
 
-    function togglePickRole(role) {
-        state.pickRole = state.pickRole === role ? null : role;
-        document.body.classList.toggle('nav-pick-mode', Boolean(state.pickRole));
-        if (state.pickRole === 'origin') notify('請點選地圖設定起點', 'info');
-        else if (state.pickRole === 'target') notify('請點選地圖設定終點', 'info');
+    function enterPickMode(role) {
+        if (!role) return;
+        const sidebar = document.getElementById('mapSidebar');
+        if (!state.pickSnapshot) {
+            state.pickSnapshot = {
+                sidebarWasCollapsed: sidebar ? sidebar.classList.contains('collapsed') : false,
+                bodyHadDesktopCollapsed: document.body.classList.contains('desktop-sidebar-collapsed'),
+                bodyHadMobileDrawerOpen: document.body.classList.contains('mobile-drawer-open')
+            };
+        }
+        state.pickRole = role;
+        document.body.classList.add('nav-pick-mode');
+
+        // 暫時收合會遮擋地圖的左側面板（不修改 state.collapsed 亦不覆寫 localStorage）
+        if (window.innerWidth >= 960) {
+            if (sidebar && !sidebar.classList.contains('collapsed')) {
+                sidebar.classList.add('collapsed');
+            }
+            document.body.classList.add('desktop-sidebar-collapsed');
+        }
+        document.body.classList.remove('mobile-drawer-open');
+
         renderNavUI();
+    }
+
+    function exitPickMode(options = {}) {
+        const { skipRender = false } = options;
+        state.pickRole = null;
+        document.body.classList.remove('nav-pick-mode');
+
+        if (state.pickSnapshot) {
+            const snap = state.pickSnapshot;
+            state.pickSnapshot = null;
+            const sidebar = document.getElementById('mapSidebar');
+            if (sidebar) {
+                sidebar.classList.toggle('collapsed', Boolean(snap.sidebarWasCollapsed));
+            }
+            document.body.classList.toggle('desktop-sidebar-collapsed', Boolean(snap.bodyHadDesktopCollapsed));
+            document.body.classList.toggle('mobile-drawer-open', Boolean(snap.bodyHadMobileDrawerOpen));
+        }
+
+        if (!skipRender) renderNavUI();
+    }
+
+    function cancelPickMode() {
+        if (!state.pickRole) return;
+        exitPickMode();
+        notify('已取消地圖點選', 'info');
+    }
+
+    function togglePickRole(role) {
+        if (state.pickRole === role) {
+            cancelPickMode();
+            return;
+        }
+        enterPickMode(role);
+        if (role === 'origin') notify('請點選地圖設定起點', 'info');
+        else if (role === 'target') notify('請點選地圖設定終點', 'info');
     }
 
     function toggleFollowMode() {
@@ -1765,7 +1817,16 @@ function deleteSavedTrack(trackId, storageOverride) {
             return;
         }
         sheet.classList.remove('hidden');
-        sheet.classList.toggle('nav-collapsed', state.collapsed);
+        const isPicking = Boolean(state.pickRole);
+        sheet.classList.toggle('nav-picking-minimized', isPicking);
+        sheet.classList.toggle('nav-collapsed', !isPicking && state.collapsed);
+
+        const pickBar = document.getElementById('navPickBar');
+        const pickBarText = document.getElementById('navPickBarText');
+        if (pickBar) pickBar.classList.toggle('hidden', !isPicking);
+        if (pickBarText && isPicking) {
+            pickBarText.textContent = state.pickRole === 'origin' ? '📍 點地圖設定起點' : '📍 點地圖設定終點';
+        }
 
         const chevron = document.getElementById('btnNavToggleChevron');
         if (chevron) chevron.textContent = state.collapsed ? '▲' : '▼';
@@ -2088,6 +2149,15 @@ function deleteSavedTrack(trackId, storageOverride) {
                 renderSavedTracksUI();
             }
         });
+
+        document.getElementById('btnNavCancelPick')?.addEventListener('click', cancelPickMode);
+
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Escape' && state.panelOpen && state.pickRole) {
+                e.preventDefault();
+                cancelPickMode();
+            }
+        });
     }
 
     if (document.readyState === 'loading') {
@@ -2106,6 +2176,8 @@ function deleteSavedTrack(trackId, storageOverride) {
         stopActiveNavigation: (opts) => finalizeActiveStop({ ...(opts || {}), closePanel: false }),
         requestStopNavigation: () => requestStopOrClose(true),
         toggleCollapsed,
+        togglePickRole,
+        cancelPickMode,
         setOrigin,
         useCurrentGpsAsOrigin,
         setTarget,

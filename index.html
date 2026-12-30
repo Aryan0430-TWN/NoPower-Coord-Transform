@@ -403,6 +403,10 @@
 
         <!-- Walking Navigation Bottom Sheet (Hidden by default until user enables nav mode) -->
         <section id="navBottomSheet" class="nav-bottom-sheet glass-surface hidden" aria-label="步行導航面板" aria-live="polite">
+            <div id="navPickBar" class="nav-pick-bar hidden" role="status" aria-live="polite">
+                <span id="navPickBarText" class="nav-pick-bar-text">📍 點地圖設定起點</span>
+                <button type="button" id="btnNavCancelPick" class="nav-pick-cancel-btn">取消</button>
+            </div>
             <div id="navSheetHeader" class="nav-sheet-header" title="點按或上下拖曳以收合/展開">
                 <div class="nav-grab-btn" aria-hidden="true">
                     <span class="grab-bar"></span>

@@ -166,7 +166,9 @@ window.currentSearchResults = [];
 let searchTimeout;
 
 function initMap() {
-    currentMap = L.map('mapView', { zoomControl: false }).setView([23.5, 121], 7);
+    const DEFAULT_MAP_CENTER = [25.1285, 121.7485]; // 基隆仁愛區台電基隆區營業處一帶（田寮河、仁一路/仁二路、仁愛國小、愛七路）
+    const DEFAULT_MAP_ZOOM = 17;
+    currentMap = L.map('mapView', { zoomControl: false }).setView(DEFAULT_MAP_CENTER, DEFAULT_MAP_ZOOM);
     L.control.zoom({ position: 'bottomleft' }).addTo(currentMap);
 
     const baseLayers = {

@@ -2627,6 +2627,85 @@ body.desktop-sidebar-collapsed .nav-bottom-sheet {
     padding-bottom: 10px;
 }
 
+/* Compact Pin-Picking Bar & Auto-Minimized Panels */
+.nav-pick-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px 8px 16px;
+}
+
+.nav-pick-bar-text {
+    font-size: 0.9rem;
+    font-weight: 800;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.nav-pick-cancel-btn {
+    min-height: 40px;
+    padding: 0 14px;
+    border-radius: var(--radius-pill);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-subtle);
+    color: var(--text-primary);
+    font-weight: 800;
+    font-size: 0.85rem;
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.nav-pick-cancel-btn:hover {
+    border-color: var(--accent-border);
+    background: var(--accent-soft);
+}
+
+.nav-bottom-sheet.nav-picking-minimized .nav-sheet-header,
+.nav-bottom-sheet.nav-picking-minimized .nav-sheet-body {
+    display: none;
+}
+
+.nav-bottom-sheet.nav-picking-minimized .nav-pick-bar {
+    display: flex;
+}
+
+.nav-bottom-sheet.nav-picking-minimized {
+    max-width: 360px;
+    max-height: 64px;
+    border-radius: 999px;
+}
+
+body.nav-pick-mode #mapView {
+    cursor: crosshair;
+}
+
+body.nav-pick-mode .floating-reopen-btn,
+body.nav-pick-mode #mobileBottomSheet {
+    display: none !important;
+}
+
+@media (max-width: 959px) {
+    body.nav-pick-mode .workspace-panel {
+        display: none !important;
+    }
+
+    body.nav-pick-mode .nav-bottom-sheet.nav-picking-minimized {
+        left: 12px;
+        right: 12px;
+        bottom: 12px;
+        max-width: 420px;
+        margin: 0 auto;
+    }
+
+    body.nav-pick-mode .toast-container {
+        top: 16px;
+        bottom: auto;
+    }
+}
+
 .nav-origin-pin {
     width: 32px;
     height: 32px;
