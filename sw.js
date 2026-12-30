@@ -1,7 +1,7 @@
 /* sw.js - NoPower Field GIS Service Worker (Offline App Shell + Explicit Offline Tile Cache) */
 'use strict';
 
-const SW_VERSION = '1.0.1';
+const SW_VERSION = '1.0.2';
 const APP_SHELL_CACHE = `nopower-shell-v${SW_VERSION}`;
 const VENDOR_CACHE = `nopower-vendor-v${SW_VERSION}`;
 // NOTE: OFFLINE_TILES_CACHE must NOT be deleted on SW version updates so downloaded packs persist.

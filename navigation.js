@@ -1073,6 +1073,47 @@ function deleteSavedTrack(trackId, storageOverride) {
         }
     }
 
+    const CACHED_ROUTE_KEY = 'nopower_nav_cached_route_v1';
+
+    function saveCachedRoute(payload) {
+        try {
+            const store = getStorage();
+            if (!store || !payload || !payload.route || !Array.isArray(payload.route.coordinates)) return;
+            store.setItem(CACHED_ROUTE_KEY, JSON.stringify({
+                origin: payload.origin || null,
+                originMode: payload.originMode || 'gps',
+                customOrigin: payload.customOrigin || null,
+                target: payload.target || null,
+                hikingMode: Boolean(payload.hikingMode),
+                route: payload.route,
+                savedAt: Date.now()
+            }));
+        } catch (e) {}
+    }
+
+    function loadCachedRoute() {
+        try {
+            const store = getStorage();
+            if (!store) return null;
+            const raw = store.getItem(CACHED_ROUTE_KEY);
+            if (!raw) return null;
+            const parsed = JSON.parse(raw);
+            if (!parsed || !parsed.route || !Array.isArray(parsed.route.coordinates) || parsed.route.coordinates.length < 2) {
+                return null;
+            }
+            return parsed;
+        } catch (e) {
+            return null;
+        }
+    }
+
+    function clearCachedRoute() {
+        try {
+            const store = getStorage();
+            if (store) store.removeItem(CACHED_ROUTE_KEY);
+        } catch (e) {}
+    }
+
     function clearRouteState() {
         state.route = null;
         state.routeError = null;
