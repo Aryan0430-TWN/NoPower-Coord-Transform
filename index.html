@@ -6,7 +6,13 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
     <title>沒電座標轉換 · 現場作業版 | NoPower Field GIS</title>
     <link rel="icon" type="image/png" sizes="64x64" href="favicon.png">
-    <link rel="apple-touch-icon" href="favicon.png">
+    <link rel="apple-touch-icon" href="icons/icon-192.png">
+    <link rel="manifest" href="manifest.webmanifest">
+    <meta name="theme-color" content="#0c0e10">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="apple-mobile-web-app-title" content="沒電座標">
     <script>
         (function () {
             try {
@@ -72,6 +78,18 @@
                             <button type="button" id="btnMenuConverter" class="ws-more-item" role="menuitem" title="開啟座標轉換工具" aria-label="開啟座標轉換工具">
                                 <span>🔄</span>
                                 <span class="ws-more-item-label">座標轉換</span>
+                            </button>
+                            <button type="button" id="btnMenuOfflineMap" class="ws-more-item" role="menuitem" title="開啟離線地圖管理" aria-label="開啟離線地圖管理">
+                                <span>📦</span>
+                                <span class="ws-more-item-label">離線地圖管理</span>
+                            </button>
+                            <button type="button" id="btnCheckPwaUpdate" class="ws-more-item" role="menuitem" title="檢查是否有新版程式" aria-label="檢查程式更新">
+                                <span>🔄</span>
+                                <span class="ws-more-item-label">檢查程式更新</span>
+                            </button>
+                            <button type="button" id="btnInstallPwa" class="ws-more-item hidden" role="menuitem" title="加入手機或電腦主畫面" aria-label="加入主畫面">
+                                <span>📲</span>
+                                <span class="ws-more-item-label">加入主畫面</span>
                             </button>
                         </div>
                     </div>
@@ -298,6 +316,106 @@
                             <button type="button" class="btn-ghost-pill" id="fullscreenMapBtn">⛶ 全螢幕</button>
                         </div>
                     </div>
+
+                    <section class="bento-section offline-map-section" id="offlineMapPanel" aria-label="離線地圖下載與管理">
+                        <div class="bento-section-head">
+                            <h3>📦 離線地圖下載與管理</h3>
+                            <span class="meta-tag">Cache Storage</span>
+                        </div>
+                        <p class="offline-help-note">
+                            預載指定範圍圖磚至本機，沒網路時仍可瀏覽電子地圖與魯地圖。<strong>Google 圖資依條款不提供整批離線快取。</strong>
+                        </p>
+
+                        <div class="offline-preset-row">
+                            <button type="button" class="btn-ghost-pill" id="btnOfflineUseCurrent">⌖ 套用目前地圖範圍</button>
+                            <button type="button" class="btn-ghost-pill" id="btnOfflineUseDefault">↺ 預設基隆轄區</button>
+                            <button type="button" class="btn-ghost-pill" id="btnOfflinePreviewBounds">👁️ 預覽範圍</button>
+                        </div>
+
+                        <div class="offline-bbox-grid">
+                            <label class="offline-field">
+                                <span>南緯 (Min Lat)</span>
+                                <input type="number" step="0.001" id="offlineMinLat" class="form-input offline-input" value="25.0500">
+                            </label>
+                            <label class="offline-field">
+                                <span>北緯 (Max Lat)</span>
+                                <input type="number" step="0.001" id="offlineMaxLat" class="form-input offline-input" value="25.2000">
+                            </label>
+                            <label class="offline-field">
+                                <span>西經 (Min Lng)</span>
+                                <input type="number" step="0.001" id="offlineMinLng" class="form-input offline-input" value="121.6500">
+                            </label>
+                            <label class="offline-field">
+                                <span>東經 (Max Lng)</span>
+                                <input type="number" step="0.001" id="offlineMaxLng" class="form-input offline-input" value="121.8500">
+                            </label>
+                        </div>
+
+                        <div class="offline-zoom-row">
+                            <label class="offline-field">
+                                <span>最小縮放</span>
+                                <select id="offlineMinZoom" class="form-select offline-select"></select>
+                            </label>
+                            <label class="offline-field">
+                                <span>最大縮放</span>
+                                <select id="offlineMaxZoom" class="form-select offline-select"></select>
+                            </label>
+                        </div>
+
+                        <label class="offline-field">
+                            <span>離線包名稱（選填）</span>
+                            <input type="text" id="offlinePackName" class="form-input offline-input" placeholder="例：基隆信義區巡檢" maxlength="40">
+                        </label>
+
+                        <div class="offline-layer-checks" role="group" aria-label="選擇離線圖層">
+                            <label class="offline-check-item">
+                                <input type="checkbox" id="offlineLayerEmap" checked>
+                                <span>電子地圖（國土測繪 EMAP）</span>
+                            </label>
+                            <label class="offline-check-item">
+                                <input type="checkbox" id="offlineLayerRudy" checked>
+                                <span>魯地圖（台灣等高線步道圖）</span>
+                            </label>
+                            <label class="offline-check-item">
+                                <input type="checkbox" id="offlineLayerTopo">
+                                <span>全球地形圖（Topo，最高 z17）</span>
+                            </label>
+                        </div>
+
+                        <div id="offlineEstimateBox" class="offline-estimate-box" aria-live="polite"></div>
+                        <div id="offlineWarningBox" class="offline-warn-box hidden" role="alert"></div>
+
+                        <div id="offlineConfirmBox" class="offline-confirm-box hidden" role="alert">
+                            <div id="offlineConfirmText" class="offline-confirm-text"></div>
+                            <div class="offline-confirm-actions">
+                                <button type="button" id="btnConfirmOfflineDownload" class="btn-lime btn-sm-pill">確定繼續下載</button>
+                                <button type="button" id="btnCancelOfflineConfirm" class="btn-ghost-pill">先調整範圍</button>
+                            </div>
+                        </div>
+
+                        <div class="offline-cta-row">
+                            <button type="button" id="btnStartOfflineDownload" class="btn-lime full-width-cta">⬇️ 下載離線地圖</button>
+                            <button type="button" id="btnCancelOfflineDownload" class="btn-outline-pill full-width-cta hidden">⏹ 取消下載</button>
+                        </div>
+
+                        <div id="offlineProgressWrap" class="offline-progress-wrap hidden" aria-live="polite">
+                            <div class="progress-bar-wrapper"><div class="progress-bar" id="offlineProgressBar" style="width:0%"></div></div>
+                            <p class="progress-text" id="offlineProgressText">準備中…</p>
+                        </div>
+
+                        <div class="offline-saved-head">
+                            <h4>已下載離線包</h4>
+                            <label class="check-pill offline-overlay-toggle">
+                                <input type="checkbox" id="chkShowOfflineBounds">
+                                <span>顯示範圍框</span>
+                            </label>
+                        </div>
+                        <div id="offlineStorageInfo" class="offline-storage-info">已快取圖磚 0 張</div>
+                        <div id="offlinePacksList" class="offline-packs-list">
+                            <div class="empty-inline">尚無已下載離線地圖包。</div>
+                        </div>
+                        <button type="button" id="btnClearAllOfflinePacks" class="btn-ghost-pill offline-clear-all hidden">🗑️ 清除全部離線包</button>
+                    </section>
 
                     <details class="bento-details layers-advanced-details" id="layersAdvancedTools">
                         <summary class="layers-advanced-summary">
@@ -531,6 +649,24 @@
                 </details>
             </div>
         </section>
+
+        <!-- PWA Update & Offline Status Banners -->
+        <div class="pwa-banner-stack" aria-live="polite">
+            <div id="pwaUpdateBanner" class="pwa-banner is-update glass-surface hidden" role="status">
+                <span class="pwa-banner-msg">✨ 偵測到新版程式，重新整理即可套用</span>
+                <div class="pwa-banner-actions">
+                    <button type="button" id="btnPwaReloadUpdate" class="btn-lime btn-sm-pill">立即更新</button>
+                    <button type="button" id="btnPwaDismissUpdate" class="btn-ghost-pill">稍後</button>
+                </div>
+            </div>
+            <div id="offlineStatusBar" class="pwa-banner is-offline glass-surface hidden" role="status">
+                <span id="offlineStatusMsg" class="pwa-banner-msg">📡 離線模式：使用本機快取與已下載圖磚</span>
+                <div id="offlineStatusActions" class="pwa-banner-actions hidden">
+                    <button type="button" id="btnOfflineSwitchEmap" class="btn-lime btn-sm-pill">切至電子地圖</button>
+                    <button type="button" id="btnOfflineSwitchRudy" class="btn-outline-pill btn-sm-pill">切至魯地圖</button>
+                </div>
+            </div>
+        </div>
     </div>
 
     <!-- First-Visit Colleague Quick Onboarding Modal (Remembers dismissal in localStorage) -->
@@ -595,6 +731,7 @@
     <script src="app.js"></script>
     <script src="search_addon.js"></script>
     <script src="navigation.js"></script>
+    <script src="offline_map.js"></script>
 </body>
 
 </html>

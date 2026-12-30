@@ -3078,4 +3078,358 @@ body.nav-pick-mode #mobileBottomSheet {
     min-width: 0;
 }
 
+/* ============================================================================
+   Stage 3: PWA Banners & Offline Map Manager
+   ============================================================================ */
+.offline-map-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
 
+.offline-help-note {
+    font-size: 0.78rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+}
+
+.offline-preset-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.offline-preset-row .btn-ghost-pill.active {
+    background: var(--accent-soft);
+    border-color: var(--accent-border);
+    color: var(--accent-text);
+}
+
+.offline-bbox-grid,
+.offline-zoom-row {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+}
+
+.offline-field {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    color: var(--text-secondary);
+    min-width: 0;
+}
+
+.offline-input,
+.offline-select {
+    min-height: 38px;
+    padding: 6px 8px;
+    font-size: 0.84rem;
+    font-family: var(--font-mono);
+    width: 100%;
+    min-width: 0;
+}
+
+#offlinePackName {
+    font-family: var(--font-sans);
+}
+
+.offline-layer-checks {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.offline-check-item {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    font-size: 0.82rem;
+    cursor: pointer;
+    min-height: 40px;
+}
+
+.offline-check-item input[type="checkbox"] {
+    width: 16px;
+    height: 16px;
+    accent-color: var(--accent);
+    flex-shrink: 0;
+}
+
+.offline-estimate-box {
+    padding: 9px 11px;
+    border-radius: 12px;
+    background: var(--accent-soft);
+    border: 1px solid var(--accent-border);
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.offline-est-main {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.84rem;
+    color: var(--text-primary);
+}
+
+.offline-est-size {
+    font-family: var(--font-mono);
+    color: var(--accent-text);
+}
+
+.offline-est-sub {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+}
+
+.offline-est-error {
+    font-size: 0.8rem;
+    color: var(--danger-text);
+}
+
+.offline-warn-box {
+    padding: 9px 11px;
+    border-radius: 12px;
+    font-size: 0.78rem;
+    line-height: 1.45;
+}
+
+.offline-warn-box.is-warn {
+    background: var(--warn-bg);
+    border: 1px solid var(--warn-border);
+    color: var(--warn-text);
+}
+
+.offline-warn-box.is-high {
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-border);
+    color: var(--danger-text);
+}
+
+.offline-confirm-box {
+    padding: 10px 12px;
+    border-radius: 12px;
+    background: var(--danger-bg);
+    border: 1px solid var(--danger-border);
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.offline-confirm-text {
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--danger-text);
+}
+
+.offline-confirm-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+}
+
+.offline-cta-row {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.offline-progress-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.offline-saved-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    margin-top: 4px;
+    padding-top: 8px;
+    border-top: 1px dashed var(--border-subtle);
+}
+
+.offline-saved-head h4 {
+    font-size: 0.86rem;
+    font-weight: 800;
+}
+
+.offline-overlay-toggle {
+    font-size: 0.74rem;
+    padding: 4px 8px;
+}
+
+.offline-storage-info {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+}
+
+.offline-packs-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.offline-pack-card {
+    padding: 10px;
+    border-radius: 12px;
+    background: var(--bg-subtle);
+    border: 1px solid var(--border-subtle);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.offline-pack-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+}
+
+.offline-pack-name {
+    font-weight: 800;
+    font-size: 0.86rem;
+    color: var(--text-primary);
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.offline-pack-status {
+    font-size: 0.68rem;
+    font-weight: 700;
+    padding: 2px 7px;
+    border-radius: 9999px;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.offline-pack-status.is-ok {
+    background: var(--accent-soft);
+    color: var(--accent-text);
+    border: 1px solid var(--accent-border);
+}
+
+.offline-pack-status.is-warn {
+    background: var(--warn-bg);
+    color: var(--warn-title);
+    border: 1px solid var(--warn-border);
+}
+
+.offline-pack-meta {
+    font-size: 0.74rem;
+    color: var(--text-secondary);
+    line-height: 1.45;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.offline-pack-time {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+}
+
+.offline-pack-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+.offline-pack-actions .btn-ghost-pill.is-danger {
+    color: var(--danger-title);
+    border-color: var(--danger-border);
+}
+
+.offline-clear-all {
+    align-self: flex-end;
+    color: var(--danger-title);
+    border-color: var(--danger-border);
+}
+
+/* Floating PWA Update & Offline Status Banners */
+.pwa-banner-stack {
+    position: fixed;
+    bottom: 18px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 2500;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    width: min(92vw, 460px);
+    pointer-events: none;
+}
+
+.pwa-banner {
+    pointer-events: auto;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 10px 14px;
+    border-radius: 16px;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-primary);
+}
+
+.pwa-banner.is-update {
+    border-color: var(--accent-border);
+}
+
+.pwa-banner.is-offline.is-google-warn {
+    background: var(--warn-bg);
+    border-color: var(--warn-border);
+    color: var(--warn-text);
+}
+
+.pwa-banner-msg {
+    flex: 1;
+    min-width: 180px;
+    line-height: 1.35;
+}
+
+.pwa-banner-actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+}
+
+@media (max-width: 959px) {
+    .pwa-banner-stack {
+        bottom: 12px;
+        width: calc(100vw - 20px);
+    }
+
+    body.nav-mode-active .pwa-banner-stack {
+        bottom: auto;
+        top: 168px;
+    }
+
+    body.mobile-sheet-visible .pwa-banner-stack {
+        bottom: auto;
+        top: 168px;
+    }
+
+    .offline-preset-row .btn-ghost-pill {
+        flex: 1 1 auto;
+        justify-content: center;
+        min-height: 40px;
+    }
+}

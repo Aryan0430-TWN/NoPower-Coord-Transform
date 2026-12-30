@@ -383,7 +383,8 @@ function bindMapTapAutoCollapse(map) {
         return Boolean(target.closest(
             '.leaflet-control-container, .leaflet-control, .leaflet-popup, .leaflet-tooltip, ' +
             '#mapSidebar, #navBottomSheet, #quickMapControls, #mobileBottomSheet, ' +
-            '#toggleSidebarBtn, #quickGuideModal, .custom-context-menu, .toast-container'
+            '#toggleSidebarBtn, #quickGuideModal, .custom-context-menu, .toast-container, ' +
+            '#offlineStatusBar, #pwaUpdateBanner, .pwa-banner-stack'
         ));
     }
 

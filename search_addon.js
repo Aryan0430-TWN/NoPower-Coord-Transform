@@ -1461,15 +1461,17 @@ function buildParcelStatusCardHtml(parsed, apiOutcome) {
         `;
     }
 
-    const isWarn = apiOutcome.reason === 'AUTH_REQUIRED' || apiOutcome.reason === 'MISSING_SUBSECTION';
+    const isWarn = apiOutcome.reason === 'AUTH_REQUIRED' || apiOutcome.reason === 'MISSING_SUBSECTION' || apiOutcome.reason === 'OFFLINE';
     const toneClass = isWarn ? 'tone-warn' : 'tone-danger';
-    const headTitle = apiOutcome.reason === 'AUTH_REQUIRED'
-        ? '🔒 需國土測繪 API 授權或設定 Proxy / Key'
-        : (apiOutcome.reason === 'MISSING_SUBSECTION'
-            ? '⚠️ 請補上小段名稱'
-            : (apiOutcome.reason === 'CORS_OR_NETWORK'
-                ? '🌐 國土測繪連線受阻（CORS / 憑證或網路限制）'
-                : '❌ 國土測繪查無此地段/地號'));
+    const headTitle = apiOutcome.reason === 'OFFLINE'
+        ? '📡 離線模式：無法線上查詢地號'
+        : (apiOutcome.reason === 'AUTH_REQUIRED'
+            ? '🔒 需國土測繪 API 授權或設定 Proxy / Key'
+            : (apiOutcome.reason === 'MISSING_SUBSECTION'
+                ? '⚠️ 請補上小段名稱'
+                : (apiOutcome.reason === 'CORS_OR_NETWORK'
+                    ? '🌐 國土測繪連線受阻（CORS / 憑證或網路限制）'
+                    : '❌ 國土測繪查無此地段/地號')));
 
     const r = apiOutcome.resolved;
     const golandUrl = (apiOutcome.reason === 'AUTH_REQUIRED' && r) ? buildNlscGolandUrl(r.countyCode, r.sectCode, r.landNo8) : '';
@@ -1479,6 +1481,18 @@ function buildParcelStatusCardHtml(parsed, apiOutcome) {
                 🗺️ 在國土測繪圖臺開啟此地號（免 key）↗
             </a>` : '';
 
+    const footerActions = apiOutcome.reason === 'OFFLINE'
+        ? ''
+        : `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
+                <button type="button" class="btn-outline-pill js-open-nlsc-settings" style="flex:1; font-size:0.8rem; padding:7px 10px;">
+                    ⚙️ 設定 Key / Proxy
+                </button>
+                <a href="https://maps.nlsc.gov.tw/S09SOA/" target="_blank" rel="noopener noreferrer"
+                   class="btn-outline-pill" style="flex:1; font-size:0.8rem; padding:7px 10px; text-decoration:none;">
+                    📄 NLSC 申請說明 ↗
+                </a>
+            </div>`;
+
     return `
         <div class="status-bento-card ${toneClass}">
             <div class="status-bento-head">
@@ -1487,17 +1501,14 @@ function buildParcelStatusCardHtml(parsed, apiOutcome) {
             </div>
             <div class="status-bento-msg">${escapeHtml(apiOutcome.message)}</div>
             ${golandBtn}
-            <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:2px;">
-                <button type="button" class="btn-outline-pill js-open-nlsc-settings" style="flex:1; font-size:0.8rem; padding:7px 10px;">
-                    ⚙️ 設定 Key / Proxy
-                </button>
-                <a href="https://maps.nlsc.gov.tw/S09SOA/" target="_blank" rel="noopener noreferrer"
-                   class="btn-outline-pill" style="flex:1; font-size:0.8rem; padding:7px 10px; text-decoration:none;">
-                    📄 NLSC 申請說明 ↗
-                </a>
-            </div>
+            ${footerActions}
         </div>
     `;
+}
+
+function isBrowserOffline(options) {
+    if (options && options.fetchImpl) return false;
+    return typeof navigator !== 'undefined' && navigator.onLine === false;
 }
 
 /** 國土測繪圖臺地號直達連結（免 key，開新分頁由官方圖臺自行定位）。 */
@@ -1520,6 +1531,19 @@ async function searchParcelLocation(query, options) {
         if (container) container.innerHTML = cardHtml;
         if (typeof window !== 'undefined' && window.innerWidth < 960) switchWorkspaceTab('search', true);
         return { ok: false, reason: 'INVALID_PARCEL_INPUT', parsed };
+    }
+
+    if (isBrowserOffline(opts)) {
+        const offlineRes = {
+            ok: false,
+            reason: 'OFFLINE',
+            parsed,
+            message: '目前處於離線模式，無法連線至國土測繪中心查詢地號；請恢復網路後再試（座標轉換、台電圖號、收藏與已匯入圖資可離線使用）。'
+        };
+        if (container) container.innerHTML = buildParcelStatusCardHtml(parsed, offlineRes);
+        if (typeof window !== 'undefined' && window.innerWidth < 960) switchWorkspaceTab('search', true);
+        notifyUser('離線中無法線上查詢地號', 'info');
+        return offlineRes;
     }
 
     notifyUser('正在向國土測繪中心核驗地段與查詢地號...', 'info');
@@ -1865,6 +1889,31 @@ _globalScope.searchExternalAddress = async function (query, options) {
     const center = opts.center || getEffectiveMapCenter();
     const apiUrl = buildArcGisGeocodeUrl(normalizedQuery, center, opts.distance);
     const container = typeof document !== 'undefined' ? document.getElementById('mapSearchResults') : null;
+
+    if (isBrowserOffline(opts)) {
+        const reason = '目前處於離線模式，無法線上查詢台灣門牌地址；請恢復網路後再試（座標轉換、台電圖號、收藏、歷史與已匯入圖資仍可離線使用）。';
+        if (container) {
+            container.innerHTML = `
+                <div class="status-bento-card tone-warn">
+                    <div class="status-bento-head">
+                        <span class="status-bento-title">📡 離線模式：無法線上查詢門牌地址</span>
+                        <span class="status-pill-tag">未連線</span>
+                    </div>
+                    <div class="status-bento-msg">${escapeHtml(reason)}</div>
+                </div>
+            `;
+        }
+        if (typeof window !== 'undefined' && window.innerWidth < 960) {
+            switchWorkspaceTab('search', true);
+        }
+        notifyUser('離線中無法線上查詢門牌地址', 'info');
+        return {
+            url: apiUrl,
+            normalizedQuery,
+            offline: true,
+            evaluation: { action: 'OFFLINE', candidates: [], reason }
+        };
+    }
 
     const fetchArcGisCandidates = async (qStr, c, dist) => {
         const u = buildArcGisGeocodeUrl(qStr, c, dist);
@@ -2727,6 +2776,7 @@ function initSearchAddonDOM() {
             let errCount = 0;
             emap.on('tileload', () => { loadedAny = true; });
             emap.on('tileerror', () => {
+                if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
                 errCount++;
                 if (!loadedAny && errCount >= 2 && !_nlscTileFallbackActive) {
                     _nlscTileFallbackActive = true;

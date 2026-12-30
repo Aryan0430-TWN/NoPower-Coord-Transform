@@ -1385,6 +1385,20 @@ function deleteSavedTrack(trackId, storageOverride) {
         ensureNavLayerGroup();
         bindMapListeners();
         startWatchPosition();
+
+        if (!state.route && !state.target) {
+            const cached = loadCachedRoute();
+            if (cached && cached.target) {
+                state.target = cached.target;
+                state.originMode = cached.originMode || 'gps';
+                state.customOrigin = cached.customOrigin || null;
+                state.route = cached.route;
+                updateEndpointLayers();
+                updateRouteLayer();
+                notify('已載入上次規劃路線（離線可沿線跟隨）', 'info');
+            }
+        }
+
         renderNavUI();
         renderSavedTracksUI();
     }
@@ -1566,6 +1580,7 @@ function deleteSavedTrack(trackId, storageOverride) {
     function clearTarget() {
         state.target = null;
         state.returnMode = false;
+        clearCachedRoute();
         clearRouteState();
         updateEndpointLayers();
         renderNavUI();
@@ -1721,6 +1736,13 @@ function deleteSavedTrack(trackId, storageOverride) {
             return { ok: false, error: state.routeError };
         }
 
+        if (!options.fetchImpl && typeof navigator !== 'undefined' && navigator.onLine === false) {
+            state.routeError = '目前處於離線模式，無法線上重新規劃步道；仍可使用 GPS 定位、直線方位引導或沿先前已規劃路線跟隨。';
+            notify(state.routeError, 'info');
+            renderNavUI();
+            return { ok: false, offline: true, error: state.routeError };
+        }
+
         state.routingInFlight = true;
         state.routeError = null;
         renderNavUI();
@@ -1738,6 +1760,14 @@ function deleteSavedTrack(trackId, storageOverride) {
             state.routeError = null;
             state.offRouteDetector.reset();
             state.offRouteStatus = null;
+            saveCachedRoute({
+                origin,
+                originMode: state.originMode,
+                customOrigin: state.customOrigin,
+                target: state.target,
+                hikingMode: useHiking,
+                route: res
+            });
             updateRouteLayer();
             const map = getMap();
             if (map && routeLine) {
