@@ -1,0 +1,10 @@
+# 私人真實台電資料防呆（嚴禁 commit 進公開 repo）
+private/
+local-feeders/
+*.private.json
+*.real.pdf
+*substation*.private.*
+*.screenshot.png
+*.screenshot.jpg
+*.screenshot.jpeg
+*.screenshot.webp

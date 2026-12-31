@@ -1,0 +1,290 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://nopower.local/schema/feeder.schema.json",
+  "title": "NoPower 饋線簡圖與變電所階層資料結構 (v1.1.0)",
+  "description": "支援變電所（上層節點）、多條饋線批次匯入、簡圖座標與真實地理座標雙向對位（含圖號格線截圖校正與地下高壓線折線 geoPath）、實驗性拓樸信心標記、開關狀態模擬，以及設備層級用戶數預留欄位。",
+  "oneOf": [
+    { "$ref": "#/$defs/FeederBundle" },
+    { "$ref": "#/$defs/Feeder" },
+    { "$ref": "#/$defs/Substation" }
+  ],
+  "$defs": {
+    "GeoPoint": {
+      "type": "object",
+      "properties": {
+        "lat": { "type": "number", "minimum": -90, "maximum": 90 },
+        "lng": { "type": "number", "minimum": -180, "maximum": 180 },
+        "twd67": {
+          "type": "array",
+          "prefixItems": [{ "type": "number" }, { "type": "number" }],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "twd97": {
+          "type": "array",
+          "prefixItems": [{ "type": "number" }, { "type": "number" }],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "source": {
+          "type": "string",
+          "enum": ["taipower_grid", "screenshot_gcp", "manual", "gps", "synthetic_demo", "unknown"]
+        },
+        "accuracyMeters": { "type": ["number", "null"], "minimum": 0 }
+      },
+      "required": ["lat", "lng"]
+    },
+    "CustomerStats": {
+      "type": "object",
+      "description": "預留給未來匯入高/低壓用戶數以便精準計算停電影響戶數。目前若無資料請填 null。",
+      "properties": {
+        "lvCustomers": { "type": ["integer", "null"], "minimum": 0 },
+        "hvCustomers": { "type": ["integer", "null"], "minimum": 0 },
+        "totalCustomers": { "type": ["integer", "null"], "minimum": 0 },
+        "dataSource": { "type": "string" }
+      }
+    },
+    "Substation": {
+      "type": "object",
+      "description": "變電所（上層節點），對應台電 24 座＋跨區清單結構。真實清單請勿 commit 進公開 repo。",
+      "required": ["code", "name"],
+      "properties": {
+        "kind": { "const": "substation" },
+        "code": {
+          "type": "string",
+          "pattern": "^[A-Z]{2,3}$",
+          "description": "變電所代號，如 CF（茄苳）、CZ（橋東）"
+        },
+        "name": { "type": "string", "minLength": 1 },
+        "gridCode": {
+          "type": ["string", "null"],
+          "pattern": "^[A-Z]\\d{4}[A-H][A-E]\\d{2}(\\d{2})?$",
+          "description": "9 碼或 11 碼台電圖號座標，如 B8347DD48"
+        },
+        "geo": { "oneOf": [{ "$ref": "#/$defs/GeoPoint" }, { "type": "null" }] },
+        "district": { "type": "string" },
+        "isCrossDistrict": { "type": "boolean" },
+        "substationType": { "type": "string", "description": "型別，如 D/S、S/S、P/S" },
+        "voltageLevel": { "type": "string", "description": "電壓別，如 69/11.4kV、161/22.8kV" },
+        "feederCount": { "type": ["integer", "null"], "minimum": 0 },
+        "customerStats": { "$ref": "#/$defs/CustomerStats" },
+        "feederIds": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "isSyntheticDemo": { "type": "boolean" },
+        "notes": { "type": "string" }
+      }
+    },
+    "GridControlPoint": {
+      "type": "object",
+      "required": ["px", "py"],
+      "properties": {
+        "label": { "type": "string" },
+        "sheetCode": { "type": "string", "pattern": "^[A-Z]\\d{4}$" },
+        "corner": { "type": "string", "enum": ["SW", "SE", "NW", "NE", "CENTER", "GRID"] },
+        "gridCode": { "type": "string" },
+        "px": { "type": "number" },
+        "py": { "type": "number" },
+        "twd67": {
+          "type": "array",
+          "prefixItems": [{ "type": "number" }, { "type": "number" }],
+          "minItems": 2,
+          "maxItems": 2
+        },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" }
+      }
+    },
+    "ScreenshotCalibration": {
+      "type": "object",
+      "properties": {
+        "imageRef": { "type": ["string", "null"] },
+        "imageWidth": { "type": ["number", "null"] },
+        "imageHeight": { "type": ["number", "null"] },
+        "method": {
+          "type": "string",
+          "enum": ["none", "north_up_scale_offset", "taipower_grid_affine"]
+        },
+        "gridControlPoints": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/GridControlPoint" }
+        },
+        "transformMatrix": {
+          "type": ["object", "null"],
+          "description": "從截圖像素 (px,py) 轉至 TWD67 TM2 (x,y) 的 2D 仿射矩陣"
+        },
+        "rmseMeters": { "type": ["number", "null"], "minimum": 0 }
+      }
+    },
+    "Equipment": {
+      "type": "object",
+      "required": ["id", "name", "type", "diagramPos"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "type": {
+          "type": "string",
+          "enum": ["source", "switch", "tie_switch", "transformer", "junction", "customer_load", "feeder_label", "other"]
+        },
+        "gridCode": { "type": ["string", "null"] },
+        "switchCode": { "type": ["string", "null"] },
+        "address": { "type": ["string", "null"] },
+        "capacityKw": { "type": ["number", "null"], "minimum": 0 },
+        "spec": { "type": ["string", "null"] },
+        "tieFeeder": { "type": ["string", "null"] },
+        "starred": { "type": "boolean" },
+        "diagramPos": {
+          "type": "object",
+          "required": ["x", "y"],
+          "properties": {
+            "x": { "type": "number" },
+            "y": { "type": "number" },
+            "bbox": {
+              "type": "object",
+              "properties": {
+                "x": { "type": "number" },
+                "y": { "type": "number" },
+                "w": { "type": "number" },
+                "h": { "type": "number" }
+              }
+            }
+          }
+        },
+        "geo": { "oneOf": [{ "$ref": "#/$defs/GeoPoint" }, { "type": "null" }] },
+        "normalState": { "type": ["string", "null"], "enum": ["closed", "open", null] },
+        "currentState": { "type": ["string", "null"], "enum": ["closed", "open", null] },
+        "customerStats": { "$ref": "#/$defs/CustomerStats" },
+        "notes": { "type": "string" }
+      }
+    },
+    "Connection": {
+      "type": "object",
+      "required": ["id", "from", "to", "lineType", "confidence", "reviewStatus"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "from": { "type": "string", "minLength": 1 },
+        "to": { "type": "string", "minLength": 1 },
+        "lineType": {
+          "type": "string",
+          "enum": ["overhead", "underground", "busbar", "unknown"]
+        },
+        "confidence": { "type": "string", "enum": ["high", "medium", "low"] },
+        "confidenceScore": { "type": ["number", "null"], "minimum": 0, "maximum": 1 },
+        "reviewStatus": {
+          "type": "string",
+          "enum": ["auto_high", "needs_review", "verified", "manual", "rejected"]
+        },
+        "reasons": {
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "polyline": {
+          "type": "array",
+          "description": "簡圖空間折線座標點 [[x,y], ...]",
+          "items": {
+            "type": "array",
+            "prefixItems": [{ "type": "number" }, { "type": "number" }],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "geoPath": {
+          "type": ["object", "null"],
+          "description": "真實地理路徑折線（例如從紫色饋線截圖描繪的地下高壓線實際路徑）",
+          "properties": {
+            "coordSystem": { "type": "string", "enum": ["WGS84", "TWD67", "TWD97"] },
+            "points": {
+              "type": "array",
+              "items": {
+                "type": "array",
+                "prefixItems": [{ "type": "number" }, { "type": "number" }],
+                "minItems": 2,
+                "maxItems": 2
+              }
+            },
+            "source": {
+              "type": "string",
+              "enum": ["manual_trace", "screenshot_digitized", "gis_import", "synthetic_demo"]
+            },
+            "isUndergroundRoute": { "type": "boolean" },
+            "verified": { "type": "boolean" },
+            "notes": { "type": "string" }
+          }
+        }
+      }
+    },
+    "Feeder": {
+      "type": "object",
+      "required": ["schemaVersion", "feederId", "diagram", "equipments", "connections"],
+      "properties": {
+        "schemaVersion": { "type": "string" },
+        "kind": { "const": "feeder" },
+        "feederId": { "type": "string", "minLength": 1 },
+        "substationCode": { "type": ["string", "null"] },
+        "feederNumber": { "type": ["string", "null"] },
+        "name": { "type": "string" },
+        "district": { "type": "string" },
+        "isSyntheticDemo": { "type": "boolean" },
+        "diagram": {
+          "type": "object",
+          "required": ["width", "height"],
+          "properties": {
+            "fileRef": { "type": ["string", "null"] },
+            "mimeType": { "type": "string" },
+            "page": { "type": "integer", "minimum": 1 },
+            "width": { "type": "number", "exclusiveMinimum": 0 },
+            "height": { "type": "number", "exclusiveMinimum": 0 },
+            "coordOrigin": { "const": "top-left" },
+            "sourceType": { "type": "string", "enum": ["visio_pdf", "svg_demo", "manual_schema"] }
+          }
+        },
+        "geoReference": {
+          "type": "object",
+          "properties": {
+            "feederBounds": {
+              "type": "object",
+              "properties": {
+                "sw": { "$ref": "#/$defs/GeoPoint" },
+                "ne": { "$ref": "#/$defs/GeoPoint" },
+                "gridSheets": {
+                  "type": "array",
+                  "items": { "type": "string", "pattern": "^[A-Z]\\d{4}$" }
+                }
+              }
+            },
+            "screenshotCalibration": { "$ref": "#/$defs/ScreenshotCalibration" }
+          }
+        },
+        "equipments": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Equipment" }
+        },
+        "connections": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Connection" }
+        },
+        "switches": { "type": "object" },
+        "topologyStats": { "type": "object" }
+      }
+    },
+    "FeederBundle": {
+      "type": "object",
+      "required": ["schemaVersion", "kind", "substations", "feeders"],
+      "properties": {
+        "schemaVersion": { "type": "string" },
+        "kind": { "const": "feeder-bundle" },
+        "exportedAt": { "type": "string" },
+        "isSyntheticDemo": { "type": "boolean" },
+        "substations": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Substation" }
+        },
+        "feeders": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/Feeder" }
+        }
+      }
+    }
+  }
+}

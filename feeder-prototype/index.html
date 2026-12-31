@@ -1,0 +1,313 @@
+<!DOCTYPE html>
+<html lang="zh-TW" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+    <title>饋線簡圖原型 · NoPower Feeder Prototype</title>
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('nopower_theme');
+                var sysLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+                var theme = (saved === 'light' || saved === 'dark') ? saved : (sysLight ? 'light' : 'dark');
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) { }
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="proto-shell">
+        <!-- Top Bar -->
+        <header class="proto-header glass-bar">
+            <div class="brand-group">
+                <a href="../index.html" class="back-link" title="返回 NoPower 地圖">←</a>
+                <div>
+                    <div class="brand-title-row">
+                        <h1 class="brand-title">饋線簡圖原型</h1>
+                        <span id="demoBadge" class="badge badge-warn">示範假資料</span>
+                    </div>
+                    <p id="substationSubtitle" class="brand-subtitle">CF 茄苳變電所（示範） · CF54</p>
+                </div>
+            </div>
+            <div class="header-actions">
+                <select id="feederSelect" class="feeder-select" aria-label="選擇饋線"></select>
+                <button type="button" id="btnOpenPrivateModal" class="pill-btn pill-accent">🔒 私人載入</button>
+                <button type="button" id="btnThemeToggle" class="icon-btn" title="切換深/淺色" aria-label="切換主題">☀️</button>
+            </div>
+        </header>
+
+        <!-- Primary Mobile-First Navigation Tabs -->
+        <nav class="proto-tabs" role="tablist" aria-label="原型功能分頁">
+            <button type="button" class="tab-item active" data-tab="viewer" role="tab" aria-selected="true">📐 簡圖檢視</button>
+            <button type="button" class="tab-item" data-tab="geo" role="tab" aria-selected="false">🗺️ 地理對位</button>
+            <button type="button" class="tab-item" data-tab="topology" role="tab" aria-selected="false">🧠 拓樸校正</button>
+            <button type="button" class="tab-item" data-tab="sim" role="tab" aria-selected="false">⚡ 開關模擬</button>
+        </nav>
+
+        <!-- Main Workspace -->
+        <main class="proto-main">
+            <!-- Tab 1: Diagram Viewer -->
+            <section id="tabViewer" class="tab-panel active" role="tabpanel">
+                <div id="diagramViewport" class="diagram-viewport" aria-label="可縮放平移的饋線簡圖檢視區">
+                    <div id="diagramStage" class="diagram-stage">
+                        <div id="diagramBaseLayer" class="diagram-base-layer"></div>
+                        <canvas id="diagramPdfCanvas" class="diagram-pdf-canvas hidden"></canvas>
+                        <svg id="diagramOverlaySvg" class="diagram-overlay-svg" viewBox="0 0 1200 760"></svg>
+                        <div id="hotspotLayer" class="hotspot-layer"></div>
+                    </div>
+
+                    <!-- Floating Controls -->
+                    <div class="viewer-controls">
+                        <button type="button" id="btnZoomIn" class="float-btn" title="放大" aria-label="放大">＋</button>
+                        <button type="button" id="btnZoomOut" class="float-btn" title="縮小" aria-label="縮小">－</button>
+                        <button type="button" id="btnZoomFit" class="float-btn" title="置中適應" aria-label="置中適應">⌖</button>
+                    </div>
+
+                    <!-- Legend -->
+                    <div class="viewer-legend glass-chip">
+                        <span class="lg-item"><i class="dot dot-energized"></i>供電</span>
+                        <span class="lg-item"><i class="dot dot-deenergized"></i>停電</span>
+                        <span class="lg-item"><i class="dot dot-backfed"></i>轉供</span>
+                        <span class="lg-item"><i class="dot dot-ug"></i>地下/待校正</span>
+                    </div>
+
+                    <!-- Bottom Live Impact Pill -->
+                    <button type="button" id="impactSummaryPill" class="impact-pill glass-chip">
+                        正常供電 · 0 台受影響
+                    </button>
+                </div>
+            </section>
+
+            <!-- Tab 2: Georeference & Screenshot Calibration -->
+            <section id="tabGeo" class="tab-panel" role="tabpanel">
+                <div class="split-layout">
+                    <div class="card geo-map-card">
+                        <div class="card-head">
+                            <div>
+                                <h2>圖號格線地理對位（WGS84 / TWD67）</h2>
+                                <p class="card-sub">紅框：台電 800m×500m 圖幅 · 黃框：饋線範圍 · 紫線：實際/地下路徑折線（隨開關模擬即時變色）</p>
+                            </div>
+                            <span id="geoAlignStats" class="badge badge-accent">對位 0/0</span>
+                        </div>
+                        <div class="geo-svg-wrap">
+                            <svg id="geoMapSvg" class="geo-map-svg" viewBox="0 0 900 520" role="img" aria-label="台電圖號格線與設備地理對位圖"></svg>
+                        </div>
+                        <div class="geo-legend-row">
+                            <span class="lg-item"><i class="swatch swatch-red"></i>圖號格線</span>
+                            <span class="lg-item"><i class="swatch swatch-yellow"></i>饋線範圍</span>
+                            <span class="lg-item"><i class="swatch swatch-purple"></i>地下/實際折線</span>
+                            <span class="lg-item"><i class="dot dot-substation"></i>變電所 CF</span>
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>私人截圖格線對位 & 折線描繪（選用）</h2>
+                                <p class="card-sub">截圖僅留在本機瀏覽器記憶體，不會上傳或 commit。點選 2 個以上圖號格角點即可求解轉換並計算 RMSE。</p>
+                            </div>
+                        </div>
+                        <div class="calib-controls">
+                            <label class="file-label pill-btn">
+                                匯入本機截圖 (PNG/JPG)
+                                <input type="file" id="screenshotFileInput" accept="image/png,image/jpeg,image/webp" hidden>
+                            </label>
+                            <select id="calibModeSelect" class="input-sm">
+                                <option value="gcp">模式：點選圖號格線角點</option>
+                                <option value="trace">模式：描繪地下線 geoPath 折線</option>
+                            </select>
+                            <select id="gcpSheetSelect" class="input-sm"></select>
+                            <select id="gcpCornerSelect" class="input-sm">
+                                <option value="SW">SW（左下角）</option>
+                                <option value="NW">NW（左上角）</option>
+                                <option value="NE">NE（右上角）</option>
+                                <option value="SE">SE（右下角）</option>
+                                <option value="CENTER">CENTER（格中心）</option>
+                            </select>
+                            <select id="traceConnSelect" class="input-sm hidden"></select>
+                            <button type="button" id="btnFitCalib" class="pill-btn pill-accent">求解仿射對位</button>
+                            <button type="button" id="btnSaveTrace" class="pill-btn hidden">儲存折線至連線</button>
+                            <button type="button" id="btnClearCalib" class="pill-btn">清除控制點</button>
+                        </div>
+                        <div id="calibStatusText" class="status-note">尚未匯入私人截圖（目前顯示上方純向量圖號格線對位圖）。</div>
+                        <div id="calibStageWrap" class="calib-stage-wrap hidden">
+                            <canvas id="calibCanvas" class="calib-canvas"></canvas>
+                        </div>
+                        <div id="gcpList" class="gcp-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab 3: Experimental Topology Review -->
+            <section id="tabTopology" class="tab-panel" role="tabpanel">
+                <div class="panel-scroll">
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>實驗性拓樸判讀與人工校正清單</h2>
+                                <p class="card-sub">地下高壓線（虛線/電纜色/管路平行密集走線）與無接點交叉一律誠實標記待校正，不會假裝正確。</p>
+                            </div>
+                            <div class="row-actions">
+                                <button type="button" id="btnExportJson" class="pill-btn pill-accent">匯出 JSON</button>
+                            </div>
+                        </div>
+                        <div id="topoMetrics" class="metrics-grid"></div>
+                        <div class="filter-row">
+                            <button type="button" class="filter-pill active" data-filter="all">全部</button>
+                            <button type="button" class="filter-pill" data-filter="needs_review">待校正</button>
+                            <button type="button" class="filter-pill" data-filter="low">低信心</button>
+                            <button type="button" class="filter-pill" data-filter="verified">已確認</button>
+                            <button type="button" class="filter-pill" data-filter="underground">地下線</button>
+                        </div>
+                        <div class="manual-edge-form">
+                            <select id="manualFrom" class="input-sm" aria-label="起點設備"></select>
+                            <span>→</span>
+                            <select id="manualTo" class="input-sm" aria-label="終點設備"></select>
+                            <select id="manualLineType" class="input-sm" aria-label="線路類型">
+                                <option value="overhead">架空</option>
+                                <option value="underground">地下高壓</option>
+                                <option value="busbar">匯流排</option>
+                            </select>
+                            <button type="button" id="btnAddManualEdge" class="pill-btn">＋ 新增人工連線</button>
+                        </div>
+                        <div id="connectionList" class="connection-list"></div>
+                    </div>
+                </div>
+            </section>
+
+            <!-- Tab 4: Switch Outage Simulation -->
+            <section id="tabSim" class="tab-panel" role="tabpanel">
+                <div class="panel-scroll">
+                    <div id="parallelTieAlert" class="alert-banner hidden">
+                        ⚠️ 聯絡開關與主電源同時導通（未有斷開點隔離），請確認是否允許轉供並聯。
+                    </div>
+                    <div class="card">
+                        <div class="card-head">
+                            <div>
+                                <h2>開關狀態模擬（停電範圍雛形）</h2>
+                                <p class="card-sub">切換開關開/關即刻重算下游受影響設備與變色；目前尚無用戶數資料，影響戶數先以設備數替代並保留欄位。</p>
+                            </div>
+                            <button type="button" id="btnResetSwitches" class="pill-btn">恢復預設</button>
+                        </div>
+
+                        <label class="toggle-line">
+                            <input type="checkbox" id="chkIncludeUnverified" checked>
+                            <span>包含「待校正 / 低信心」線段進行模擬計算（取消勾選可採保守評估）</span>
+                        </label>
+
+                        <div id="simMetrics" class="metrics-grid"></div>
+                    </div>
+
+                    <div class="card">
+                        <h3>開關控制清單</h3>
+                        <div id="switchList" class="switch-list"></div>
+                    </div>
+
+                    <div class="card">
+                        <h3>受影響設備清單</h3>
+                        <div id="affectedList" class="affected-list"></div>
+                    </div>
+                </div>
+            </section>
+        </main>
+
+        <!-- Equipment Info Bottom Sheet / Card -->
+        <div id="infoSheet" class="info-sheet hidden" role="dialog" aria-label="設備資訊卡">
+            <div class="sheet-head">
+                <div>
+                    <div id="sheetBadges" class="sheet-badges"></div>
+                    <h2 id="sheetTitle" class="sheet-title">設備名稱</h2>
+                </div>
+                <button type="button" id="btnCloseSheet" class="icon-btn" aria-label="關閉">✕</button>
+            </div>
+            <div id="sheetBody" class="sheet-body"></div>
+            <div id="sheetActions" class="sheet-actions"></div>
+        </div>
+
+        <!-- Private Loader Modal -->
+        <div id="privateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="私人資料載入">
+            <div class="modal-card">
+                <div class="card-head">
+                    <div>
+                        <h2>🔒 私人資料載入（不寫入公開 repo）</h2>
+                        <p class="card-sub">權杖僅保留於分頁記憶體（重整即清除），絕不寫入 localStorage 或網址列。</p>
+                    </div>
+                    <button type="button" id="btnClosePrivateModal" class="icon-btn" aria-label="關閉">✕</button>
+                </div>
+
+                <div class="modal-section">
+                    <h3>方式 A：本機檔案匯入（支援多檔配對）</h3>
+                    <p class="card-sub">可一次選取：饋線/變電所 JSON、Visio 簡圖 PDF、SVG。若為真實 PDF，系統會自動嘗試抽取文字座標與向量拓樸。</p>
+                    <label class="file-label pill-btn pill-accent">
+                        選擇本機 PDF / JSON / SVG
+                        <input type="file" id="privateFileInput" accept=".json,.pdf,.svg" multiple hidden>
+                    </label>
+                    <div id="privateFileStatus" class="status-note"></div>
+                </div>
+
+                <div class="modal-section">
+                    <h3>方式 B：帶權杖的私人 URL</h3>
+                    <input type="url" id="privateUrlInput" class="input-full" placeholder="https://your-private-source.example/cf54.json">
+                    <div class="row-gap">
+                        <select id="privateAuthType" class="input-sm">
+                            <option value="bearer">Authorization: Bearer</option>
+                            <option value="header">自訂 Header (X-Feeder-Token)</option>
+                            <option value="none">無（公開測試網址）</option>
+                        </select>
+                        <input type="password" id="privateTokenInput" class="input-sm flex-1" placeholder="權杖僅存記憶體（不落地）" autocomplete="off">
+                    </div>
+                    <div class="row-actions">
+                        <button type="button" id="btnLoadPrivateUrl" class="pill-btn pill-accent">載入私人 URL</button>
+                        <button type="button" id="btnClearToken" class="pill-btn">清除記憶體權杖</button>
+                    </div>
+                    <div id="privateUrlStatus" class="status-note"></div>
+                </div>
+
+                <div class="modal-section">
+                    <h3>公開切換方式</h3>
+                    <p class="card-sub">未來若要公開部署，只需於 <code>private-loader.js</code> 修改 <code>FEEDER_ACCESS_CONFIG.publicManifestUrl</code>，把去敏後資料放到公開路徑即可，UI 程式不需重寫。</p>
+                    <button type="button" id="btnReloadDemo" class="pill-btn">載回 CF54 示範假資料</button>
+                </div>
+            </div>
+        </div>
+
+        <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- Safe offline proj4 guard so ../core.js loads cleanly even without CDN -->
+    <script>
+        window.__proj4FallbackGuard = function () {
+            if (typeof window.proj4 !== 'function') {
+                var stub = function (src, dst, coord) { return coord; };
+                stub.defs = function () {};
+                stub.__isNoPowerFallbackStub = true;
+                window.proj4 = stub;
+            }
+        };
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.min.js" onerror="window.__proj4FallbackGuard()"></script>
+    <script>window.__proj4FallbackGuard();</script>
+    <script src="../core.js"></script>
+
+    <!-- Prototype UMD Modules -->
+    <script src="js/feeder-schema.js"></script>
+    <script src="js/grid-georef.js"></script>
+    <script src="js/pdf-extractor.js"></script>
+    <script src="js/topology-analyzer.js"></script>
+    <script src="js/outage-simulator.js"></script>
+    <script src="js/private-loader.js"></script>
+    <script src="js/viewer-panzoom.js"></script>
+
+    <!-- Optional PDF.js CDN for live browser PDF rendering & vector operator extraction -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" onerror="console.warn('PDF.js CDN 無法載入，將使用離線純 JS PDF 解析 fallback')"></script>
+
+    <script src="js/app.js"></script>
+</body>
+
+</html>
