@@ -480,6 +480,30 @@ async function main() {
         assert.equal(p3.src, 'demo.svg');
     });
 
+    await test('8.3 resolveDiagramAssetUrls resolves same-directory PDFs without double prefixing', () => {
+        assert.deepEqual(
+            Loader.resolveDiagramAssetUrls('feeder-a.pdf', 'private/feeder-a.private.json'),
+            ['private/feeder-a.pdf']
+        );
+        assert.deepEqual(
+            Loader.resolveDiagramAssetUrls('private/feeder-a.pdf', 'private/feeder-a.private.json'),
+            ['private/feeder-a.pdf']
+        );
+        assert.deepEqual(
+            Loader.resolveDiagramAssetUrls('feeder-a.pdf', 'https://example.com/feeders/feeder-a.json'),
+            ['https://example.com/feeders/feeder-a.pdf']
+        );
+        assert.deepEqual(
+            Loader.resolveDiagramAssetUrls('private/feeder-a.pdf', 'https://example.com/feeders/feeder-a.json'),
+            ['https://example.com/feeders/private/feeder-a.pdf', 'https://example.com/feeders/feeder-a.pdf']
+        );
+        assert.deepEqual(
+            Loader.resolveDiagramAssetUrls('https://cdn.example/a.pdf', 'private/feeder-a.json'),
+            ['https://cdn.example/a.pdf']
+        );
+        assert.deepEqual(Loader.resolveDiagramAssetUrls('', 'private/feeder-a.json'), []);
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

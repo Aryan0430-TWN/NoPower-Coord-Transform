@@ -30,6 +30,7 @@
         diagramAssets: new Map(), // filename -> { kind: 'pdf'|'svg', file?, url?, arrayBuffer? }
         renderedPdfKey: null,
         pdfDocCache: new Map(),
+        sourceContext: { jsonUrl: null, authType: 'none', scope: null },
         // Leaflet
         leafletMap: null,
         baseLayers: {},
@@ -159,20 +160,57 @@
         b.className = `badge ${cls || ''}`;
     }
 
-    async function renderPdfToCanvas(cacheKey, dataOrUrl, expectedW, expectedH) {
-        if (!window.pdfjsLib || !window.pdfjsLib.getDocument) return false;
+    async function fetchBinaryWithFallback(candidateUrls, sourceContext) {
+        const list = (candidateUrls || []).filter(Boolean);
+        let lastErr = '未提供圖檔 URL';
+        const ctx = sourceContext || state.sourceContext || { authType: 'none', scope: null };
+        for (const url of list) {
+            try {
+                if (ctx.authType && ctx.authType !== 'none') {
+                    const res = await Loader.fetchPrivateResource(url, {
+                        authType: ctx.authType,
+                        scope: ctx.scope,
+                        responseType: 'arrayBuffer'
+                    });
+                    if (res.ok && res.data) {
+                        return { ok: true, url, buffer: res.data };
+                    }
+                    lastErr = res.error || `HTTP ${res.status}`;
+                } else {
+                    const resp = await fetch(url);
+                    if (resp.ok) {
+                        return { ok: true, url, buffer: await resp.arrayBuffer() };
+                    }
+                    lastErr = `HTTP ${resp.status}`;
+                }
+            } catch (e) {
+                lastErr = e.message || String(e);
+            }
+        }
+        return { ok: false, error: lastErr };
+    }
+
+    async function renderPdfToCanvas(cacheKey, bufferOrCandidates, expectedW, expectedH, sourceContext) {
+        if (!window.pdfjsLib || !window.pdfjsLib.getDocument) {
+            throw new Error('PDF.js 尚未載入');
+        }
         window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC;
 
         let pdfDoc = state.pdfDocCache.get(cacheKey);
         if (!pdfDoc) {
-            if (typeof dataOrUrl === 'string') {
-                const resp = await fetch(dataOrUrl);
-                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-                const buf = await resp.arrayBuffer();
-                pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            let buf = null;
+            if (Array.isArray(bufferOrCandidates)) {
+                const fetched = await fetchBinaryWithFallback(bufferOrCandidates, sourceContext);
+                if (!fetched.ok) throw new Error(fetched.error || 'PDF 抓取失敗');
+                buf = fetched.buffer;
+            } else if (typeof bufferOrCandidates === 'string') {
+                const fetched = await fetchBinaryWithFallback([bufferOrCandidates], sourceContext);
+                if (!fetched.ok) throw new Error(fetched.error || 'PDF 抓取失敗');
+                buf = fetched.buffer;
             } else {
-                pdfDoc = await window.pdfjsLib.getDocument({ data: dataOrUrl.slice(0) }).promise;
+                buf = bufferOrCandidates.slice(0);
             }
+            pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
             state.pdfDocCache.set(cacheKey, pdfDoc);
         }
 
@@ -184,20 +222,34 @@
         canvas.height = Math.round(renderViewport.height);
         canvas.style.width = `${expectedW || baseViewport.width}px`;
         canvas.style.height = `${expectedH || baseViewport.height}px`;
+        canvas.classList.remove('hidden');
         const ctx = canvas.getContext('2d');
         await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
         return { width: baseViewport.width, height: baseViewport.height };
     }
 
-    function showSvgFallback(baseLayer, pdfCanvas, src, w, h) {
+    function showNoDiagramState(baseLayer, pdfCanvas, w, h, reason) {
         pdfCanvas.classList.add('hidden');
-        if (src) {
-            baseLayer.innerHTML = `<img src="${esc(src)}" width="${w}" height="${h}" alt="饋線簡圖">`;
-            setPdfBadge('向量備援', 'badge-warn');
-        } else {
-            baseLayer.innerHTML = `<div style="width:${w}px;height:${h}px;background:#f8fafc;"></div>`;
-            setPdfBadge('無圖檔', 'badge-danger');
+        baseLayer.innerHTML = `<div style="width:${w}px;height:${h}px;background:#f8fafc;display:flex;align-items:center;justify-content:center;color:#64748b;font-size:15px;font-weight:700;">無圖檔${reason ? `（${esc(reason)}）` : ''}</div>`;
+        setPdfBadge('無圖檔', 'badge-danger');
+    }
+
+    function showSvgFallback(baseLayer, pdfCanvas, src, w, h, badgeText, badgeCls) {
+        pdfCanvas.classList.add('hidden');
+        if (!src) {
+            showNoDiagramState(baseLayer, pdfCanvas, w, h);
+            return;
         }
+        const img = document.createElement('img');
+        img.src = src;
+        img.width = w;
+        img.height = h;
+        img.alt = '饋線簡圖';
+        img.onload = () => setPdfBadge(badgeText || '向量備援', badgeCls || 'badge-warn');
+        img.onerror = () => showNoDiagramState(baseLayer, pdfCanvas, w, h, '載入失敗');
+        baseLayer.innerHTML = '';
+        baseLayer.appendChild(img);
+        setPdfBadge(badgeText || '向量備援', badgeCls || 'badge-warn');
     }
 
     function renderViewer(feeder, fitViewer) {
@@ -219,11 +271,17 @@
         hotspotLayer.classList.toggle('show-boxes', state.showHotspotBoxes);
 
         // Decide authentic PDF.js vs SVG fallback
-        const ref = feeder.diagram.fileRef;
-        const asset = ref ? state.diagramAssets.get(ref) : null;
+        const ref = feeder.diagram.fileRef || feeder.diagram.pdfRef || '';
+        const refBase = Loader.basenameOf ? Loader.basenameOf(ref) : ref;
+        const asset = (ref && state.diagramAssets.get(ref)) || (refBase && state.diagramAssets.get(refBase)) || null;
         const hasPdfJs = Boolean(window.pdfjsLib && window.pdfjsLib.getDocument);
         const plan = Georef.resolveDiagramRenderPlan(feeder.diagram, hasPdfJs);
-        const renderKey = `${feeder.feederId}:${asset?.url || asset?.file?.name || plan.src || ''}:${plan.mode}`;
+        const srcJsonUrl = state.sourceContext?.jsonUrl || null;
+        const pdfCandidates = plan.mode === 'pdfjs' ? Loader.resolveDiagramAssetUrls(plan.src, srcJsonUrl) : [];
+        const svgCandidates = plan.mode === 'svg'
+            ? Loader.resolveDiagramAssetUrls(plan.src, srcJsonUrl)
+            : Loader.resolveDiagramAssetUrls(plan.fallbackSrc, srcJsonUrl);
+        const renderKey = `${feeder.feederId}:${asset?.url || asset?.file?.name || pdfCandidates.join('|') || svgCandidates.join('|') || ''}:${plan.mode}:${hasPdfJs ? 1 : 0}`;
 
         if (state.renderedPdfKey !== renderKey) {
             state.renderedPdfKey = renderKey;
@@ -232,33 +290,53 @@
                 pdfCanvas.classList.remove('hidden');
                 setPdfBadge('PDF.js 渲染中…', '');
                 asset.file.arrayBuffer().then(buf =>
-                    renderPdfToCanvas(`file:${asset.file.name}`, buf, w, h)
+                    renderPdfToCanvas(`file:${asset.file.name}`, buf, w, h, null)
                 ).then(() => {
                     setPdfBadge('PDF.js 原圖', 'badge-ok');
                 }).catch(err => {
                     console.warn('PDF.js 渲染本機 PDF 失敗，退回向量 SVG', err);
-                    const fbUrl = asset.fallbackUrl || plan.fallbackSrc;
-                    showSvgFallback(baseLayer, pdfCanvas, fbUrl, w, h);
+                    const fbUrl = asset.fallbackUrl || svgCandidates[0] || null;
+                    showSvgFallback(baseLayer, pdfCanvas, fbUrl, w, h, '向量備援', 'badge-warn');
                 });
             } else if (asset && asset.kind === 'svg' && asset.url) {
-                showSvgFallback(baseLayer, pdfCanvas, asset.url, w, h);
-                setPdfBadge(feeder.isSyntheticDemo ? '示範 SVG' : '向量備援', 'badge-warn');
-            } else if (plan.mode === 'pdfjs' && plan.src && hasPdfJs) {
+                showSvgFallback(baseLayer, pdfCanvas, asset.url, w, h, feeder.isSyntheticDemo ? '示範 SVG' : '向量備援', 'badge-warn');
+            } else if (plan.mode === 'pdfjs' && pdfCandidates.length > 0) {
                 baseLayer.innerHTML = '';
-                pdfCanvas.classList.remove('hidden');
-                setPdfBadge('PDF.js 渲染中…', '');
-                renderPdfToCanvas(`url:${plan.src}`, plan.src, w, h).then(() => {
-                    setPdfBadge('PDF.js 原圖', 'badge-ok');
-                }).catch(err => {
-                    console.warn('PDF.js 載入原 PDF 失敗，退回 SVG 備援', err);
-                    showSvgFallback(baseLayer, pdfCanvas, plan.fallbackSrc, w, h);
-                });
+                if (hasPdfJs) {
+                    pdfCanvas.classList.remove('hidden');
+                    setPdfBadge('PDF.js 渲染中…', '');
+                    renderPdfToCanvas(`url:${pdfCandidates[0]}`, pdfCandidates, w, h, state.sourceContext).then(() => {
+                        setPdfBadge('PDF.js 原圖', 'badge-ok');
+                    }).catch(err => {
+                        console.warn('PDF.js 抓取或渲染原 PDF 失敗', err);
+                        if (svgCandidates[0]) {
+                            showSvgFallback(baseLayer, pdfCanvas, svgCandidates[0], w, h, '向量備援', 'badge-warn');
+                        } else {
+                            showNoDiagramState(baseLayer, pdfCanvas, w, h, err.message || '抓取失敗');
+                        }
+                    });
+                } else {
+                    // 離線無 PDF.js CDN 時仍嘗試抓原 PDF 做純 JS 向量渲染
+                    pdfCanvas.classList.add('hidden');
+                    setPdfBadge('載入 PDF 中…', '');
+                    fetchBinaryWithFallback(pdfCandidates, state.sourceContext).then(fetched => {
+                        if (!fetched.ok) throw new Error(fetched.error);
+                        const extracted = PdfExt.extractFromRawPdfBuffer(new Uint8Array(fetched.buffer));
+                        const svgStr = PdfExt.renderExtractedPdfToSvg(extracted);
+                        const blobUrl = URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml' }));
+                        showSvgFallback(baseLayer, pdfCanvas, blobUrl, w, h, '離線向量渲染', 'badge-warn');
+                    }).catch(err => {
+                        console.warn('離線抓取 PDF 失敗', err);
+                        if (svgCandidates[0]) {
+                            showSvgFallback(baseLayer, pdfCanvas, svgCandidates[0], w, h, '向量備援', 'badge-warn');
+                        } else {
+                            showNoDiagramState(baseLayer, pdfCanvas, w, h, err.message || '抓取失敗');
+                        }
+                    });
+                }
             } else {
-                const svgSrc = plan.src
-                    ? (plan.src.includes('/') ? plan.src : (feeder.isSyntheticDemo ? `data/${plan.src}` : plan.src))
-                    : (feeder.isSyntheticDemo ? 'data/demo-cf54-synthetic.svg' : '');
-                showSvgFallback(baseLayer, pdfCanvas, svgSrc, w, h);
-                if (feeder.isSyntheticDemo) setPdfBadge('示範 SVG', 'badge-warn');
+                const svgSrc = svgCandidates[0] || (feeder.isSyntheticDemo ? 'data/demo-cf54-synthetic.svg' : '');
+                showSvgFallback(baseLayer, pdfCanvas, svgSrc, w, h, feeder.isSyntheticDemo ? '示範 SVG' : '向量備援', 'badge-warn');
             }
         }
 
@@ -841,6 +919,7 @@
             substations: state.dataset?.substations || [],
             feeders: [feeder, ...(state.dataset?.feeders || [])]
         });
+        state.sourceContext = { jsonUrl: null, authType: 'none', scope: null };
         state.activeFeederId = feeder.feederId;
         state.renderedPdfKey = null;
         state.hasFittedMapForFeeder = null;
@@ -852,6 +931,7 @@
         const resp = await fetch('data/demo-cf54-synthetic.json');
         const json = await resp.json();
         state.dataset = Schema.normalizeFeederDataset(json);
+        state.sourceContext = { jsonUrl: 'data/demo-cf54-synthetic.json', authType: 'none', scope: null };
         state.activeFeederId = state.dataset.feeders[0]?.feederId || null;
         state.renderedPdfKey = null;
         state.hasFittedMapForFeeder = null;
@@ -865,7 +945,7 @@
             const sp = new URLSearchParams(window.location.search || '');
             const rel = (sp.get('private') || '').trim();
             if (!rel) return false;
-            if (!/^(?:private|local-feeders)\/[A-Za-z0-9._/-]+\.json$/i.test(rel) || rel.includes('..')) {
+            if (!/^(?:private|local-feeders)\/[^\\:?#]+\.json$/i.test(rel) || rel.includes('..')) {
                 showToast('私人快速載入只接受 private/ 或 local-feeders/ 下的 .json 檔');
                 return false;
             }
@@ -873,6 +953,7 @@
             if (!resp.ok) return false;
             const json = await resp.json();
             state.dataset = Schema.normalizeFeederDataset(json);
+            state.sourceContext = { jsonUrl: rel, authType: 'none', scope: null };
             state.activeFeederId = state.dataset.feeders[0]?.feederId || null;
             state.renderedPdfKey = null;
             state.hasFittedMapForFeeder = null;
@@ -1131,6 +1212,7 @@
                 if (res.jsons.length > 0) {
                     const merged = Schema.normalizeFeederDataset(res.jsons[0].parsed);
                     state.dataset = merged;
+                    state.sourceContext = { jsonUrl: null, authType: 'none', scope: null };
                     state.activeFeederId = merged.feeders[0]?.feederId || state.activeFeederId;
                     state.renderedPdfKey = null;
                     state.hasFittedMapForFeeder = null;
@@ -1155,6 +1237,7 @@
             try {
                 const ds = Schema.normalizeFeederDataset(res.data);
                 state.dataset = ds;
+                state.sourceContext = { jsonUrl: url, authType, scope: 'private-url' };
                 state.activeFeederId = ds.feeders[0]?.feederId || null;
                 state.renderedPdfKey = null;
                 state.hasFittedMapForFeeder = null;

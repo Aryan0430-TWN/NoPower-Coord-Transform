@@ -172,6 +172,62 @@
         return qs ? `${base}?${qs}` : base;
     }
 
+    function basenameOf(pathStr) {
+        const s = String(pathStr || '').replace(/\\/g, '/').trim();
+        if (!s) return '';
+        const noQuery = s.split(/[?#]/)[0];
+        const idx = noQuery.lastIndexOf('/');
+        return idx === -1 ? noQuery : noQuery.slice(idx + 1);
+    }
+
+    /**
+     * 依載入的 JSON URL/相對路徑解析同目錄下的 diagram 圖檔候選 URL 清單。
+     * - 避免出現 private/private/... 重複前綴
+     * - 若 fileRef 含不同子目錄前綴，也會補充同目錄 basename 作為備援候選
+     */
+    function resolveDiagramAssetUrls(ref, sourceJsonUrl) {
+        const rawRef = String(ref || '').trim();
+        if (!rawRef) return [];
+        if (/^(?:https?:|blob:|data:)/i.test(rawRef) || rawRef.startsWith('/')) {
+            return [rawRef];
+        }
+        const cleanRef = rawRef.replace(/\\/g, '/').replace(/^\.\//, '');
+        if (!sourceJsonUrl) return [cleanRef];
+
+        const src = String(sourceJsonUrl || '').replace(/\\/g, '/').trim();
+        const isFullUrl = /^https?:\/\//i.test(src);
+        const candidates = [];
+        const add = (u) => { if (u && !candidates.includes(u)) candidates.push(u); };
+
+        if (isFullUrl) {
+            try {
+                const resolvedPrimary = new URL(cleanRef, src).href;
+                add(resolvedPrimary);
+                const base = basenameOf(cleanRef);
+                if (cleanRef.includes('/') && base) {
+                    add(new URL(base, src).href);
+                }
+            } catch (e) {
+                add(cleanRef);
+            }
+            return candidates;
+        }
+
+        const cleanSrc = src.replace(/^\.\//, '').split(/[?#]/)[0];
+        const lastSlash = cleanSrc.lastIndexOf('/');
+        const sourceDir = lastSlash >= 0 ? cleanSrc.slice(0, lastSlash + 1) : '';
+        if (sourceDir && cleanRef.startsWith(sourceDir)) {
+            add(cleanRef);
+        } else {
+            add(`${sourceDir}${cleanRef}`);
+        }
+        const base = basenameOf(cleanRef);
+        if (cleanRef.includes('/') && base) {
+            add(`${sourceDir}${base}`);
+        }
+        return candidates;
+    }
+
     return {
         FEEDER_ACCESS_CONFIG,
         TPC_POLE_SITE_URL,
@@ -182,6 +238,8 @@
         clearSessionToken,
         fetchPrivateResource,
         parseImportedFiles,
+        basenameOf,
+        resolveDiagramAssetUrls,
         getStoredTpcBranch,
         buildTpcToMapUrl,
         buildNoPowerMapUrl
