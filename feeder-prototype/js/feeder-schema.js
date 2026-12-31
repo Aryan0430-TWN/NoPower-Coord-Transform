@@ -299,6 +299,8 @@
             isSyntheticDemo: Boolean(feeder.isSyntheticDemo),
             diagram: {
                 fileRef: feeder.diagram?.fileRef || null,
+                pdfRef: feeder.diagram?.pdfRef || null,
+                fallbackSvgRef: feeder.diagram?.fallbackSvgRef || null,
                 mimeType: feeder.diagram?.mimeType || 'image/svg+xml',
                 page: feeder.diagram?.page || 1,
                 width: Number(feeder.diagram?.width || 1200),

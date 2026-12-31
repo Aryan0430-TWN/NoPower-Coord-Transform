@@ -1,4 +1,4 @@
-/* app.js - NoPower 饋線簡圖原型主控制器 */
+/* app.js - NoPower 饋線簡圖雙窗連動原型（PDF.js 原圖 + Leaflet 真實台灣地圖） */
 (function () {
     'use strict';
 
@@ -10,6 +10,9 @@
     const Loader = window.FeederPrivateLoader;
     const PanZoomMod = window.FeederPanZoom;
 
+    const PDFJS_WORKER_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    const PDF_RENDER_SCALE = 2;
+
     const state = {
         dataset: null,
         activeFeederId: null,
@@ -17,10 +20,23 @@
         switchOverrides: {},
         includeUnverifiedEdges: true,
         topoFilter: 'all',
+        showHotspotBoxes: true,
+        showTopoOverlay: false,
+        mobileLayout: 'split',
         simResult: null,
         geoAlign: null,
+        displayPositions: new Map(),
         panZoom: null,
-        diagramAssets: new Map(), // filename -> { kind, url/file }
+        diagramAssets: new Map(), // filename -> { kind: 'pdf'|'svg', file?, url?, arrayBuffer? }
+        renderedPdfKey: null,
+        pdfDocCache: new Map(),
+        // Leaflet
+        leafletMap: null,
+        baseLayers: {},
+        activeBaseKey: 'emap',
+        overlayGroup: null,
+        markerById: new Map(),
+        hasFittedMapForFeeder: null,
         // Screenshot calibration
         calibImg: null,
         calibGcps: [],
@@ -82,16 +98,16 @@
         return state.dataset.feeders.find(f => f.feederId === state.activeFeederId) || state.dataset.feeders[0];
     }
 
-    function recomputeAndRenderAll(fitViewer) {
+    function recomputeAndRenderAll(fitViewer, refitMap) {
         const feeder = getActiveFeeder();
         if (!feeder) return;
         state.activeFeederId = feeder.feederId;
         const subMap = getSubstationsMap();
 
-        // Geo alignment
+        // Geo alignment & non-destructive fanned marker display coordinates
         state.geoAlign = Georef.alignFeederEquipmentToGeo(feeder, subMap);
-        // Merge auto-resolved geo back for map URLs
         feeder.equipments = state.geoAlign.equipments;
+        state.displayPositions = Georef.computeDisplayMarkerPositions(feeder.equipments);
 
         // Outage simulation
         state.simResult = Sim.simulateOutage(feeder, state.switchOverrides, {
@@ -100,9 +116,10 @@
 
         renderHeader(feeder, subMap);
         renderViewer(feeder, Boolean(fitViewer));
-        renderGeoView(feeder, subMap);
+        renderGeoView(feeder, Boolean(refitMap));
         renderTopologyPanel(feeder);
         renderSimulationPanel(feeder);
+
         if (state.selectedEqId) {
             const eq = feeder.equipments.find(e => e.id === state.selectedEqId);
             if (eq) openInfoSheet(eq, feeder);
@@ -135,10 +152,52 @@
         }
     }
 
-    function stateColor(edgeState, isUg) {
-        if (edgeState === 'de_energized') return '#f43f5e';
-        if (edgeState === 'backfed') return '#38bdf8';
-        return isUg ? '#c084fc' : '#22c55e';
+    function setPdfBadge(text, cls) {
+        const b = $('pdfRenderBadge');
+        if (!b) return;
+        b.textContent = text;
+        b.className = `badge ${cls || ''}`;
+    }
+
+    async function renderPdfToCanvas(cacheKey, dataOrUrl, expectedW, expectedH) {
+        if (!window.pdfjsLib || !window.pdfjsLib.getDocument) return false;
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC;
+
+        let pdfDoc = state.pdfDocCache.get(cacheKey);
+        if (!pdfDoc) {
+            if (typeof dataOrUrl === 'string') {
+                const resp = await fetch(dataOrUrl);
+                if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+                const buf = await resp.arrayBuffer();
+                pdfDoc = await window.pdfjsLib.getDocument({ data: buf }).promise;
+            } else {
+                pdfDoc = await window.pdfjsLib.getDocument({ data: dataOrUrl.slice(0) }).promise;
+            }
+            state.pdfDocCache.set(cacheKey, pdfDoc);
+        }
+
+        const page = await pdfDoc.getPage(1);
+        const baseViewport = page.getViewport({ scale: 1 });
+        const renderViewport = page.getViewport({ scale: PDF_RENDER_SCALE });
+        const canvas = $('diagramPdfCanvas');
+        canvas.width = Math.round(renderViewport.width);
+        canvas.height = Math.round(renderViewport.height);
+        canvas.style.width = `${expectedW || baseViewport.width}px`;
+        canvas.style.height = `${expectedH || baseViewport.height}px`;
+        const ctx = canvas.getContext('2d');
+        await page.render({ canvasContext: ctx, viewport: renderViewport }).promise;
+        return { width: baseViewport.width, height: baseViewport.height };
+    }
+
+    function showSvgFallback(baseLayer, pdfCanvas, src, w, h) {
+        pdfCanvas.classList.add('hidden');
+        if (src) {
+            baseLayer.innerHTML = `<img src="${esc(src)}" width="${w}" height="${h}" alt="饋線簡圖">`;
+            setPdfBadge('向量備援', 'badge-warn');
+        } else {
+            baseLayer.innerHTML = `<div style="width:${w}px;height:${h}px;background:#f8fafc;"></div>`;
+            setPdfBadge('無圖檔', 'badge-danger');
+        }
     }
 
     function renderViewer(feeder, fitViewer) {
@@ -148,75 +207,108 @@
         const pdfCanvas = $('diagramPdfCanvas');
         const overlaySvg = $('diagramOverlaySvg');
         const hotspotLayer = $('hotspotLayer');
+        const stage = $('diagramStage');
 
+        stage.style.width = `${w}px`;
+        stage.style.height = `${h}px`;
         overlaySvg.setAttribute('viewBox', `0 0 ${w} ${h}`);
         overlaySvg.setAttribute('width', String(w));
         overlaySvg.setAttribute('height', String(h));
         hotspotLayer.style.width = `${w}px`;
         hotspotLayer.style.height = `${h}px`;
+        hotspotLayer.classList.toggle('show-boxes', state.showHotspotBoxes);
 
+        // Decide authentic PDF.js vs SVG fallback
         const ref = feeder.diagram.fileRef;
         const asset = ref ? state.diagramAssets.get(ref) : null;
+        const hasPdfJs = Boolean(window.pdfjsLib && window.pdfjsLib.getDocument);
+        const plan = Georef.resolveDiagramRenderPlan(feeder.diagram, hasPdfJs);
+        const renderKey = `${feeder.feederId}:${asset?.url || asset?.file?.name || plan.src || ''}:${plan.mode}`;
 
-        if (asset && asset.kind === 'pdf') {
-            baseLayer.innerHTML = '';
-            pdfCanvas.classList.remove('hidden');
-            // Canvas already rendered when PDF imported
-        } else {
-            pdfCanvas.classList.add('hidden');
-            const imgSrc = asset && asset.url
-                ? asset.url
-                : (ref && ref.toLowerCase().endsWith('.svg')
-                    ? (ref.includes('/') ? ref : (feeder.isSyntheticDemo ? `data/${ref}` : ''))
-                    : (feeder.isSyntheticDemo ? 'data/demo-cf54-synthetic.svg' : ''));
-            if (imgSrc) {
-                baseLayer.innerHTML = `<img src="${esc(imgSrc)}" width="${w}" height="${h}" alt="${esc(feeder.feederId)} 饋線簡圖">`;
+        if (state.renderedPdfKey !== renderKey) {
+            state.renderedPdfKey = renderKey;
+            if (asset && asset.kind === 'pdf' && hasPdfJs) {
+                baseLayer.innerHTML = '';
+                pdfCanvas.classList.remove('hidden');
+                setPdfBadge('PDF.js 渲染中…', '');
+                asset.file.arrayBuffer().then(buf =>
+                    renderPdfToCanvas(`file:${asset.file.name}`, buf, w, h)
+                ).then(() => {
+                    setPdfBadge('PDF.js 原圖', 'badge-ok');
+                }).catch(err => {
+                    console.warn('PDF.js 渲染本機 PDF 失敗，退回向量 SVG', err);
+                    const fbUrl = asset.fallbackUrl || plan.fallbackSrc;
+                    showSvgFallback(baseLayer, pdfCanvas, fbUrl, w, h);
+                });
+            } else if (asset && asset.kind === 'svg' && asset.url) {
+                showSvgFallback(baseLayer, pdfCanvas, asset.url, w, h);
+                setPdfBadge(feeder.isSyntheticDemo ? '示範 SVG' : '向量備援', 'badge-warn');
+            } else if (plan.mode === 'pdfjs' && plan.src && hasPdfJs) {
+                baseLayer.innerHTML = '';
+                pdfCanvas.classList.remove('hidden');
+                setPdfBadge('PDF.js 渲染中…', '');
+                renderPdfToCanvas(`url:${plan.src}`, plan.src, w, h).then(() => {
+                    setPdfBadge('PDF.js 原圖', 'badge-ok');
+                }).catch(err => {
+                    console.warn('PDF.js 載入原 PDF 失敗，退回 SVG 備援', err);
+                    showSvgFallback(baseLayer, pdfCanvas, plan.fallbackSrc, w, h);
+                });
             } else {
-                baseLayer.innerHTML = `<div style="width:${w}px;height:${h}px;background:#101419;border:1px solid #334155;"></div>`;
+                const svgSrc = plan.src
+                    ? (plan.src.includes('/') ? plan.src : (feeder.isSyntheticDemo ? `data/${plan.src}` : plan.src))
+                    : (feeder.isSyntheticDemo ? 'data/demo-cf54-synthetic.svg' : '');
+                showSvgFallback(baseLayer, pdfCanvas, svgSrc, w, h);
+                if (feeder.isSyntheticDemo) setPdfBadge('示範 SVG', 'badge-warn');
             }
         }
 
-        // Draw dynamic state overlay lines
-        const eqMap = new Map(feeder.equipments.map(e => [e.id, e]));
-        const linesHtml = feeder.connections
-            .filter(c => c.reviewStatus !== 'rejected')
-            .map(c => {
-                const es = state.simResult.edgeStates[c.id] || { state: 'energized' };
-                const isUg = c.lineType === 'underground';
-                const col = stateColor(es.state, isUg);
-                let pts = c.polyline;
-                if (!Array.isArray(pts) || pts.length < 2) {
-                    const a = eqMap.get(c.from), b = eqMap.get(c.to);
-                    if (a && b) pts = [[a.diagramPos.x, a.diagramPos.y], [b.diagramPos.x, b.diagramPos.y]];
-                }
-                if (!pts || pts.length < 2) return '';
-                const d = pts.map(p => `${p[0]},${p[1]}`).join(' ');
-                const dash = isUg ? '10 6' : (c.reviewStatus === 'needs_review' ? '6 4' : '');
-                return `<polyline points="${d}" fill="none" stroke="${col}" stroke-width="${c.confidence === 'low' ? 5 : 4.5}" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''} opacity="0.86"/>`;
-            }).join('');
-        overlaySvg.innerHTML = linesHtml;
+        // Optional experimental topology overlay (OFF by default so original PDF stays crystal clear)
+        const hasOutage = state.simResult && state.simResult.affectedEquipmentCount > 0;
+        const showOverlay = state.showTopoOverlay;
+        overlaySvg.classList.toggle('hidden', !showOverlay);
+        if (showOverlay) {
+            const eqMap = new Map(feeder.equipments.map(e => [e.id, e]));
+            overlaySvg.innerHTML = feeder.connections
+                .filter(c => c.reviewStatus !== 'rejected')
+                .map(c => {
+                    const es = state.simResult.edgeStates[c.id] || { state: 'energized' };
+                    const isUg = c.lineType === 'underground';
+                    const col = es.state === 'de_energized' ? '#e11d48' : (es.state === 'backfed' ? '#0284c7' : (isUg ? '#9333ea' : '#16a34a'));
+                    let pts = c.polyline;
+                    if (!Array.isArray(pts) || pts.length < 2) {
+                        const a = eqMap.get(c.from), b = eqMap.get(c.to);
+                        if (a && b) pts = [[a.diagramPos.x, a.diagramPos.y], [b.diagramPos.x, b.diagramPos.y]];
+                    }
+                    if (!pts || pts.length < 2) return '';
+                    const d = pts.map(p => `${p[0]},${p[1]}`).join(' ');
+                    const dash = isUg ? '8 5' : (c.reviewStatus === 'needs_review' ? '5 4' : '');
+                    return `<polyline points="${d}" fill="none" stroke="${col}" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"${dash ? ` stroke-dasharray="${dash}"` : ''} opacity="0.72"/>`;
+                }).join('');
+        }
 
-        // Hotspots
+        // Transparent clickable text-based hotspots over original PDF
         hotspotLayer.innerHTML = feeder.equipments.map(eq => {
-            const ns = state.simResult.nodeStates[eq.id] || { state: 'energized', switchState: null, uncertainTopology: false };
+            const ns = state.simResult.nodeStates[eq.id] || { state: 'energized', switchState: null };
+            const bb = eq.diagramPos.bbox || {};
+            const bw = Math.max(28, Number(bb.w || 34) + 6);
+            const bh = Math.max(20, Number(bb.h || 18) + 6);
             const classes = [
-                'hotspot-btn',
-                `state-${ns.state}`,
+                'hotspot-hit',
+                ns.state === 'de_energized' ? 'state-de_energized' : '',
+                ns.state === 'backfed' ? 'state-backfed' : '',
                 eq.id === state.selectedEqId ? 'is-selected' : '',
-                ns.switchState === 'open' ? 'is-open' : '',
-                ns.uncertainTopology ? 'is-uncertain' : ''
+                ns.switchState === 'open' ? 'is-open' : ''
             ].filter(Boolean).join(' ');
-            const label = eq.switchCode || (eq.starred ? `★ ${eq.name.slice(0, 10)}` : (eq.gridCode ? eq.gridCode : eq.id));
-            const sub = ns.switchState ? (ns.switchState === 'open' ? '開' : '閉') : '';
-            return `<button type="button" class="${classes}" data-eq-id="${esc(eq.id)}" style="left:${eq.diagramPos.x}px;top:${eq.diagramPos.y}px;" title="${esc(eq.name)}">${esc(label)}${sub ? ` [${sub}]` : ''}</button>`;
+            const tip = `${eq.name}${eq.gridCode ? ` · ${eq.gridCode}` : ''}${ns.switchState ? ` [${ns.switchState === 'open' ? '斷開' : '投入'}]` : ''}`;
+            return `<button type="button" class="${classes}" data-eq-id="${esc(eq.id)}" style="left:${eq.diagramPos.x}px;top:${eq.diagramPos.y}px;width:${bw}px;height:${bh}px;" title="${esc(tip)}" aria-label="${esc(tip)}"></button>`;
         }).join('');
 
-        // Impact Pill
+        // Outage pill
         const pill = $('impactSummaryPill');
         if (pill && state.simResult) {
             const aff = state.simResult.affectedEquipmentCount;
             const bf = state.simResult.backfedEquipmentCount;
-            if (aff > 0) {
+            if (hasOutage) {
                 pill.textContent = `⚠️ 停電影響 ${aff} 台設備${bf ? ` · 轉供 ${bf} 台` : ''} · 點看明細`;
                 pill.classList.add('has-outage');
             } else {
@@ -227,12 +319,271 @@
 
         if (state.panZoom) {
             state.panZoom.setContentSize(w, h);
-            if (fitViewer) state.panZoom.fitToViewport(20);
+            if (fitViewer) {
+                stage.classList.remove('smooth-pan');
+                state.panZoom.fitToViewport(14);
+            }
         }
     }
 
-    function openInfoSheet(eq, feeder) {
+    // === Real Leaflet Taiwan Map ===
+    function initLeafletMap() {
+        if (state.leafletMap || typeof window.L === 'undefined') return Boolean(state.leafletMap);
+        const mapEl = $('leafletMap');
+        if (!mapEl) return false;
+
+        try {
+            const map = L.map(mapEl, {
+                center: [25.065, 121.656],
+                zoom: 16,
+                maxZoom: 20,
+                zoomControl: true
+            });
+
+            state.baseLayers = {
+                emap: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+                    attribution: '© 內政部國土測繪中心', maxZoom: 20
+                }),
+                rudy: L.tileLayer('https://tiles.rudymap.tw/latest/{z}/{x}/{y}.png', {
+                    attribution: '魯地圖 MOI.OSM Taiwan TOPO', minZoom: 7, maxNativeZoom: 18, maxZoom: 20
+                }),
+                gmap: L.tileLayer('https://mt1.google.com/vt/lyrs=m&x={x}&y={y}&z={z}', {
+                    attribution: '© Google Maps', maxZoom: 20
+                }),
+                ghyb: L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
+                    attribution: '© Google Maps', maxZoom: 20
+                }),
+                osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                    attribution: '© OpenStreetMap contributors', maxZoom: 19
+                })
+            };
+            state.baseLayers.emap.addTo(map);
+            state.overlayGroup = L.layerGroup().addTo(map);
+            state.leafletMap = map;
+            return true;
+        } catch (e) {
+            console.warn('Leaflet 初始化失敗，切換為離線 SVG 備援圖', e);
+            return false;
+        }
+    }
+
+    function switchBasemap(key) {
+        if (!state.leafletMap || !state.baseLayers[key]) return;
+        if (state.baseLayers[state.activeBaseKey]) state.leafletMap.removeLayer(state.baseLayers[state.activeBaseKey]);
+        state.baseLayers[key].addTo(state.leafletMap);
+        state.activeBaseKey = key;
+    }
+
+    function buildMarkerLabel(eq) {
+        if (eq.type === 'source') return `變電所 ${eq.switchCode || 'CF'}`;
+        if (eq.switchCode) return `${eq.starred ? '★' : ''}${eq.switchCode}`;
+        if (eq.type === 'transformer') return eq.capacityKw ? `${eq.capacityKw}KW` : 'TR';
+        if (eq.gridCode) return eq.gridCode.slice(-4);
+        return eq.id.slice(0, 6);
+    }
+
+    function renderLeafletMap(feeder, refitMap) {
+        const ok = initLeafletMap();
+        if (!ok) {
+            $('leafletMap').classList.add('hidden');
+            $('geoFallbackWrap').classList.remove('hidden');
+            renderGeoSvgFallback(feeder);
+            return;
+        }
+        $('leafletMap').classList.remove('hidden');
+        $('geoFallbackWrap').classList.add('hidden');
+
+        const align = state.geoAlign;
+        state.overlayGroup.clearLayers();
+        state.markerById.clear();
+
+        const boundsPts = [];
+
+        // 1. Red Taipower 800m × 500m grid sheets
+        for (const sh of (align?.sheets || [])) {
+            const c = sh.corners;
+            const ring = [[c.SW.lat, c.SW.lng], [c.SE.lat, c.SE.lng], [c.NE.lat, c.NE.lng], [c.NW.lat, c.NW.lng]];
+            L.polygon(ring, {
+                color: '#ef4444', weight: 1.6, opacity: 0.72, fillColor: '#ef4444', fillOpacity: 0.04, interactive: false
+            }).addTo(state.overlayGroup);
+            L.marker([c.NW.lat, c.NW.lng], {
+                icon: L.divIcon({
+                    className: 'fp-grid-label',
+                    html: esc(sh.sheetCode),
+                    iconSize: [52, 16],
+                    iconAnchor: [-4, -2]
+                }),
+                interactive: false
+            }).addTo(state.overlayGroup);
+            boundsPts.push([c.SW.lat, c.SW.lng], [c.NE.lat, c.NE.lng]);
+        }
+
+        // 2. Yellow feeder extent box
+        const fb = feeder.geoReference?.feederBounds;
+        if (fb?.sw && fb?.ne) {
+            L.rectangle([[fb.sw.lat, fb.sw.lng], [fb.ne.lat, fb.ne.lng]], {
+                color: '#facc15', weight: 2.2, dashArray: '8 5', fill: false, interactive: false
+            }).addTo(state.overlayGroup);
+        }
+
+        // 3. Purple / outage-colored geoPath polylines
+        for (const conn of (feeder.connections || [])) {
+            if (conn.reviewStatus === 'rejected') continue;
+            if (!conn.geoPath || !Array.isArray(conn.geoPath.points) || conn.geoPath.points.length < 2) continue;
+            const es = state.simResult?.edgeStates[conn.id] || { state: 'energized' };
+            const isUg = conn.lineType === 'underground' || conn.geoPath.isUndergroundRoute;
+            const color = es.state === 'de_energized' ? '#e11d48' : (es.state === 'backfed' ? '#0284c7' : (isUg ? '#9333ea' : '#7c3aed'));
+            L.polyline(conn.geoPath.points, {
+                color,
+                weight: isUg ? 4 : 3,
+                opacity: 0.82,
+                dashArray: isUg ? '8 6' : null,
+                interactive: false
+            }).addTo(state.overlayGroup);
+        }
+
+        // 4. Equipment markers at true geo (micro-fanned if co-located in same vault)
+        const eqBoundsPts = [];
+        for (const eq of (align?.equipments || [])) {
+            if (!eq.geo) continue;
+            const disp = state.displayPositions.get(eq.id) || { displayLat: eq.geo.lat, displayLng: eq.geo.lng };
+            const ns = state.simResult?.nodeStates[eq.id] || { state: 'energized' };
+            const cls = [
+                'fp-marker',
+                `type-${eq.type}`,
+                ns.state === 'de_energized' ? 'state-de_energized' : '',
+                ns.state === 'backfed' ? 'state-backfed' : '',
+                eq.id === state.selectedEqId ? 'is-selected' : ''
+            ].filter(Boolean).join(' ');
+
+            const marker = L.marker([disp.displayLat, disp.displayLng], {
+                icon: L.divIcon({
+                    className: 'fp-marker-wrap',
+                    html: `<div class="${cls}">${esc(buildMarkerLabel(eq))}</div>`,
+                    iconSize: [0, 0]
+                }),
+                zIndexOffset: eq.id === state.selectedEqId ? 1000 : (eq.type === 'source' ? 500 : 100),
+                title: `${eq.name}${eq.gridCode ? ` (${eq.gridCode})` : ''}`
+            });
+            marker.on('click', () => selectEquipment(eq.id, 'map'));
+            marker.addTo(state.overlayGroup);
+            state.markerById.set(eq.id, { marker, lat: disp.displayLat, lng: disp.displayLng });
+            eqBoundsPts.push([disp.displayLat, disp.displayLng]);
+        }
+
+        // Fit map on initial load or explicit refit
+        if (refitMap || state.hasFittedMapForFeeder !== feeder.feederId) {
+            const fitPts = eqBoundsPts.length >= 2 ? eqBoundsPts : boundsPts;
+            if (fitPts.length >= 2) {
+                state.leafletMap.fitBounds(L.latLngBounds(fitPts), { padding: [36, 36], maxZoom: 18 });
+            } else if (fitPts.length === 1) {
+                state.leafletMap.setView(fitPts[0], 17);
+            }
+            state.hasFittedMapForFeeder = feeder.feederId;
+        }
+    }
+
+    function renderGeoSvgFallback(feeder) {
+        const align = state.geoAlign;
+        const svg = $('geoMapSvg');
+        if (!align || !svg) return;
+        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
+        for (const sh of align.sheets) {
+            minX = Math.min(minX, sh.twd67Bounds.minX); maxX = Math.max(maxX, sh.twd67Bounds.maxX);
+            minY = Math.min(minY, sh.twd67Bounds.minY); maxY = Math.max(maxY, sh.twd67Bounds.maxY);
+        }
+        if (!Number.isFinite(minX)) return;
+        const padM = 200; minX -= padM; maxX += padM; minY -= padM; maxY += padM;
+        const W = 900, H = 520;
+        const scale = Math.min(W / (maxX - minX), H / (maxY - minY));
+        const offX = (W - (maxX - minX) * scale) / 2;
+        const offY = (H - (maxY - minY) * scale) / 2;
+        const proj = (tx, ty) => [offX + (tx - minX) * scale, H - (offY + (ty - minY) * scale)];
+        const projWgs = (lat, lng) => { const t67 = Georef.wgs84ToTwd67(lat, lng); return proj(t67[0], t67[1]); };
+
+        let html = `<rect width="${W}" height="${H}" fill="#0d1218"/>`;
+        for (const sh of align.sheets) {
+            const b = sh.twd67Bounds;
+            const [x1, y1] = proj(b.minX, b.maxY); const [x2, y2] = proj(b.maxX, b.minY);
+            html += `<rect x="${x1.toFixed(1)}" y="${y1.toFixed(1)}" width="${(x2 - x1).toFixed(1)}" height="${(y2 - y1).toFixed(1)}" fill="rgba(239,68,68,0.06)" stroke="#ef4444" stroke-width="1.5"/>`;
+            html += `<text x="${(x1 + 6).toFixed(1)}" y="${(y1 + 16).toFixed(1)}" fill="#fca5a5" font-size="12" font-family="JetBrains Mono, monospace" font-weight="700">${esc(sh.sheetCode)}</text>`;
+        }
+        for (const eq of align.equipments) {
+            if (!eq.geo) continue;
+            const disp = state.displayPositions.get(eq.id) || { displayLat: eq.geo.lat, displayLng: eq.geo.lng };
+            const [px, py] = projWgs(disp.displayLat, disp.displayLng);
+            const ns = state.simResult?.nodeStates[eq.id] || { state: 'energized' };
+            const fill = ns.state === 'de_energized' ? '#e11d48' : (ns.state === 'backfed' ? '#0284c7' : (eq.type === 'source' ? '#b8f33b' : '#22c55e'));
+            const r = eq.id === state.selectedEqId ? 9 : 6;
+            html += `<g class="geo-eq-pin" data-eq-id="${esc(eq.id)}" style="cursor:pointer;"><circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r}" fill="${fill}" stroke="#0f1419" stroke-width="2"/><text x="${(px + 9).toFixed(1)}" y="${(py + 4).toFixed(1)}" fill="#f8fafc" font-size="10.5" font-weight="700">${esc(buildMarkerLabel(eq))}</text></g>`;
+        }
+        svg.innerHTML = html;
+        svg.querySelectorAll('.geo-eq-pin').forEach(g => {
+            g.addEventListener('click', () => selectEquipment(g.dataset.eqId, 'map'));
+        });
+    }
+
+    function renderGeoView(feeder, refitMap) {
+        const align = state.geoAlign;
+        if (!align) return;
+        $('geoAlignStats').textContent = `對位 ${align.stats.alignedCount}/${align.stats.totalEquipments}`;
+
+        // Update calibration modal dropdowns
+        const sheetSel = $('gcpSheetSelect');
+        if (sheetSel) {
+            const cur = sheetSel.value;
+            sheetSel.innerHTML = align.sheets.map(s => `<option value="${esc(s.sheetCode)}">${esc(s.sheetCode)}</option>`).join('');
+            if (cur && align.sheets.some(s => s.sheetCode === cur)) sheetSel.value = cur;
+        }
+        const traceSel = $('traceConnSelect');
+        if (traceSel) {
+            const cur = traceSel.value;
+            traceSel.innerHTML = feeder.connections.map(c =>
+                `<option value="${esc(c.id)}">${esc(c.from)} → ${esc(c.to)} (${c.lineType === 'underground' ? '地下' : '架空'})</option>`
+            ).join('');
+            if (cur) traceSel.value = cur;
+        }
+
+        renderLeafletMap(feeder, refitMap);
+    }
+
+    // === Bidirectional Sync ===
+    function selectEquipment(eqId, sourcePane) {
+        const feeder = getActiveFeeder();
+        if (!feeder) return;
+        const eq = feeder.equipments.find(e => e.id === eqId);
+        if (!eq) return;
+
         state.selectedEqId = eq.id;
+
+        // Highlight PDF hotspot
+        document.querySelectorAll('.hotspot-hit').forEach(b => b.classList.toggle('is-selected', b.dataset.eqId === eq.id));
+
+        // Update Leaflet marker highlight
+        for (const [id, entry] of state.markerById.entries()) {
+            const el = entry.marker.getElement();
+            const badge = el ? el.querySelector('.fp-marker') : null;
+            if (badge) badge.classList.toggle('is-selected', id === eq.id);
+            entry.marker.setZIndexOffset(id === eq.id ? 1000 : 100);
+        }
+
+        // Sync opposite pane
+        if (sourcePane === 'pdf' && state.leafletMap) {
+            const m = state.markerById.get(eq.id);
+            if (m) {
+                state.leafletMap.flyTo([m.lat, m.lng], Math.max(state.leafletMap.getZoom(), 18), { duration: 0.45 });
+            }
+        } else if (sourcePane === 'map' && state.panZoom) {
+            const stage = $('diagramStage');
+            stage.classList.add('smooth-pan');
+            const targetScale = Math.max(state.panZoom.getState().scale, 1.35);
+            state.panZoom.focusPoint(eq.diagramPos.x, eq.diagramPos.y, targetScale);
+        }
+
+        openInfoSheet(eq, feeder);
+    }
+
+    function openInfoSheet(eq, feeder) {
         const sheet = $('infoSheet');
         const ns = state.simResult?.nodeStates[eq.id] || { state: 'energized', switchState: null, uncertainTopology: false };
         const stateLabel = ns.state === 'energized' ? '供電中' : (ns.state === 'backfed' ? '轉供中' : '停電影響');
@@ -248,21 +599,18 @@
         $('sheetTitle').textContent = eq.name;
 
         const geoLine = eq.geo
-            ? `<span class="mono">${eq.geo.lat.toFixed(6)}, ${eq.geo.lng.toFixed(6)}</span> (來源: ${esc(eq.geo.source || 'auto')})`
+            ? `<span class="mono">${eq.geo.lat.toFixed(6)}, ${eq.geo.lng.toFixed(6)}</span>`
             : '尚未對位真實座標';
         const cs = eq.customerStats || {};
         const custLine = (cs.totalCustomers != null || cs.lvCustomers != null || cs.hvCustomers != null)
-            ? `總計 ${cs.totalCustomers ?? '-'} 戶（低壓 ${cs.lvCustomers ?? '-'} / 高壓 ${cs.hvCustomers ?? '-'}）`
-            : '尚無用戶數資料（欄位已預留）';
+            ? `總計 ${cs.totalCustomers ?? '-'} 戶（低 ${cs.lvCustomers ?? '-'} / 高 ${cs.hvCustomers ?? '-'}）`
+            : '尚無資料（欄位已預留）';
 
         $('sheetBody').innerHTML = `
-            <div><b>圖號：</b><span class="mono">${esc(eq.gridCode || '—')}</span></div>
-            <div><b>開關編號：</b><span class="mono">${esc(eq.switchCode || '—')}</span>${ns.switchState ? `（目前：<b>${ns.switchState === 'open' ? '斷開 OPEN' : '投入 CLOSED'}</b>）` : ''}</div>
+            <div><b>圖號：</b><span class="mono">${esc(eq.gridCode || '—')}</span>　<b>開關：</b><span class="mono">${esc(eq.switchCode || '—')}</span>${ns.switchState ? ` (${ns.switchState === 'open' ? '斷開' : '投入'})` : ''}</div>
             <div><b>地址：</b>${esc(eq.address || '—')}</div>
-            <div><b>容量/規格：</b>${eq.capacityKw != null ? `${eq.capacityKw} KW ` : ''}${esc(eq.spec || '—')}</div>
-            <div><b>地理座標：</b>${geoLine}</div>
-            <div><b>用戶數：</b>${esc(custLine)}</div>
-            ${eq.notes ? `<div><b>備註：</b>${esc(eq.notes)}</div>` : ''}
+            <div><b>座標：</b>${geoLine}　<b>用戶：</b>${esc(custLine)}</div>
+            ${eq.capacityKw != null || eq.spec ? `<div><b>規格：</b>${eq.capacityKw != null ? `${eq.capacityKw} KW ` : ''}${esc(eq.spec || '')}</div>` : ''}
         `;
 
         const mapUrl = Loader.buildNoPowerMapUrl(eq, feeder, '../index.html');
@@ -271,9 +619,9 @@
         const nextSwState = ns.switchState === 'open' ? 'closed' : 'open';
 
         $('sheetActions').innerHTML = `
-            <a href="${esc(mapUrl)}" target="_blank" rel="noopener" class="pill-btn pill-accent">📍 在地圖定位</a>
-            ${eq.gridCode ? `<button type="button" class="pill-btn" id="btnSheetTpc" data-grid="${esc(eq.gridCode)}" data-url="${esc(tpcUrl)}">⚡ 複製圖號並開 TPCToMap ↗</button>` : ''}
-            ${isSwitch ? `<button type="button" class="pill-btn" id="btnSheetToggleSw" data-eq="${esc(eq.id)}" data-next="${nextSwState}">${nextSwState === 'open' ? '切換為 斷開 (OPEN)' : '切換為 投入 (CLOSED)'}</button>` : ''}
+            <a href="${esc(mapUrl)}" target="_blank" rel="noopener" class="pill-btn pill-accent">📍 在 NoPower 地圖定位</a>
+            ${eq.gridCode ? `<button type="button" class="pill-btn" id="btnSheetTpc" data-grid="${esc(eq.gridCode)}" data-url="${esc(tpcUrl)}">⚡ TPCToMap ↗</button>` : ''}
+            ${isSwitch ? `<button type="button" class="pill-btn" id="btnSheetToggleSw" data-eq="${esc(eq.id)}" data-next="${nextSwState}">${nextSwState === 'open' ? '切為斷開 (OPEN)' : '切為投入 (CLOSED)'}</button>` : ''}
         `;
 
         const btnTpc = $('btnSheetTpc');
@@ -287,125 +635,26 @@
         if (btnSw) {
             btnSw.addEventListener('click', () => {
                 state.switchOverrides[btnSw.dataset.eq] = btnSw.dataset.next;
-                recomputeAndRenderAll(false);
+                recomputeAndRenderAll(false, false);
                 showToast(`已切換開關 ${eq.switchCode || eq.id} → ${btnSw.dataset.next === 'open' ? '斷開' : '投入'}`);
             });
         }
 
         sheet.classList.remove('hidden');
-        // Refresh highlight
-        document.querySelectorAll('.hotspot-btn').forEach(b => b.classList.toggle('is-selected', b.dataset.eqId === eq.id));
     }
 
     function closeInfoSheet() {
         state.selectedEqId = null;
         $('infoSheet').classList.add('hidden');
-        document.querySelectorAll('.hotspot-btn').forEach(b => b.classList.remove('is-selected'));
+        document.querySelectorAll('.hotspot-hit').forEach(b => b.classList.remove('is-selected'));
+        for (const [, entry] of state.markerById.entries()) {
+            const el = entry.marker.getElement();
+            const badge = el ? el.querySelector('.fp-marker') : null;
+            if (badge) badge.classList.remove('is-selected');
+        }
     }
 
-    function renderGeoView(feeder, subMap) {
-        const align = state.geoAlign;
-        if (!align) return;
-        $('geoAlignStats').textContent = `對位 ${align.stats.alignedCount}/${align.stats.totalEquipments} · 折線 ${align.stats.geoPathCount}/${align.stats.totalConnections}`;
-
-        // Populate GCP sheet selector
-        const sheetSel = $('gcpSheetSelect');
-        if (sheetSel) {
-            const cur = sheetSel.value;
-            sheetSel.innerHTML = align.sheets.map(s => `<option value="${esc(s.sheetCode)}">${esc(s.sheetCode)}</option>`).join('');
-            if (cur && align.sheets.some(s => s.sheetCode === cur)) sheetSel.value = cur;
-        }
-        // Populate trace connection selector
-        const traceSel = $('traceConnSelect');
-        if (traceSel) {
-            const cur = traceSel.value;
-            traceSel.innerHTML = feeder.connections.map(c =>
-                `<option value="${esc(c.id)}">${esc(c.from)} → ${esc(c.to)} (${c.lineType === 'underground' ? '地下' : '架空'})</option>`
-            ).join('');
-            if (cur) traceSel.value = cur;
-        }
-
-        // Compute TWD67 bounding box across all grid sheets
-        const svg = $('geoMapSvg');
-        let minX = Infinity, maxX = -Infinity, minY = Infinity, maxY = -Infinity;
-        for (const sh of align.sheets) {
-            minX = Math.min(minX, sh.twd67Bounds.minX);
-            maxX = Math.max(maxX, sh.twd67Bounds.maxX);
-            minY = Math.min(minY, sh.twd67Bounds.minY);
-            maxY = Math.max(maxY, sh.twd67Bounds.maxY);
-        }
-        if (!Number.isFinite(minX)) {
-            svg.innerHTML = `<text x="450" y="260" text-anchor="middle" fill="#94a3b8" font-size="16">尚無可對位圖號格線資料</text>`;
-            return;
-        }
-        const padM = 240;
-        minX -= padM; maxX += padM; minY -= padM; maxY += padM;
-        const W = 900, H = 520;
-        const scale = Math.min(W / (maxX - minX), H / (maxY - minY));
-        const offX = (W - (maxX - minX) * scale) / 2;
-        const offY = (H - (maxY - minY) * scale) / 2;
-        const proj = (tx, ty) => [offX + (tx - minX) * scale, H - (offY + (ty - minY) * scale)];
-        const projWgs = (lat, lng) => {
-            const t67 = Georef.wgs84ToTwd67(lat, lng);
-            return proj(t67[0], t67[1]);
-        };
-
-        let html = `<rect width="${W}" height="${H}" fill="#0d1218"/>`;
-
-        // Red Taipower grid sheets (800m × 500m)
-        for (const sh of align.sheets) {
-            const b = sh.twd67Bounds;
-            const [x1, y1] = proj(b.minX, b.maxY);
-            const [x2, y2] = proj(b.maxX, b.minY);
-            html += `<rect x="${x1.toFixed(1)}" y="${y1.toFixed(1)}" width="${(x2 - x1).toFixed(1)}" height="${(y2 - y1).toFixed(1)}" fill="rgba(239,68,68,0.06)" stroke="#ef4444" stroke-width="1.5"/>`;
-            html += `<text x="${(x1 + 6).toFixed(1)}" y="${(y1 + 16).toFixed(1)}" fill="#fca5a5" font-size="12" font-family="JetBrains Mono, monospace" font-weight="700">${esc(sh.sheetCode)}</text>`;
-        }
-
-        // Yellow feeder extent box
-        const fb = feeder.geoReference?.feederBounds;
-        if (fb?.sw && fb?.ne) {
-            const [fx1, fy1] = projWgs(fb.ne.lat, fb.sw.lng);
-            const [fx2, fy2] = projWgs(fb.sw.lat, fb.ne.lng);
-            html += `<rect x="${fx1.toFixed(1)}" y="${fy1.toFixed(1)}" width="${Math.max(10, fx2 - fx1).toFixed(1)}" height="${Math.max(10, fy2 - fy1).toFixed(1)}" fill="rgba(250,204,21,0.04)" stroke="#facc15" stroke-width="2" stroke-dasharray="8 5"/>`;
-        }
-
-        // Purple / outage-colored geoPath polylines
-        for (const conn of feeder.connections) {
-            if (conn.reviewStatus === 'rejected') continue;
-            const es = state.simResult?.edgeStates[conn.id] || { state: 'energized' };
-            const isUg = conn.lineType === 'underground' || conn.geoPath?.isUndergroundRoute;
-            const col = es.state === 'de_energized' ? '#f43f5e' : (es.state === 'backfed' ? '#38bdf8' : (isUg ? '#a855f7' : '#c084fc'));
-            if (conn.geoPath && Array.isArray(conn.geoPath.points) && conn.geoPath.points.length >= 2) {
-                const d = conn.geoPath.points.map(p => {
-                    const [px, py] = projWgs(p[0], p[1]);
-                    return `${px.toFixed(1)},${py.toFixed(1)}`;
-                }).join(' ');
-                html += `<polyline points="${d}" fill="none" stroke="${col}" stroke-width="${isUg ? 4 : 3}" stroke-linecap="round" stroke-linejoin="round"${isUg ? ' stroke-dasharray="8 5"' : ''}/>`;
-            }
-        }
-
-        // Equipment pins
-        for (const eq of align.equipments) {
-            if (!eq.geo) continue;
-            const [px, py] = projWgs(eq.geo.lat, eq.geo.lng);
-            const ns = state.simResult?.nodeStates[eq.id] || { state: 'energized' };
-            const fill = eq.type === 'source' ? '#b8f33b' : (ns.state === 'de_energized' ? '#f43f5e' : (ns.state === 'backfed' ? '#38bdf8' : '#22c55e'));
-            const r = eq.id === state.selectedEqId ? 9 : (eq.type === 'source' ? 8 : 6);
-            html += `<g class="geo-eq-pin" data-eq-id="${esc(eq.id)}" style="cursor:pointer;">
-                <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="${r}" fill="${fill}" stroke="#0f1419" stroke-width="2"/>
-                <text x="${(px + 9).toFixed(1)}" y="${(py + 4).toFixed(1)}" fill="#f8fafc" font-size="10.5" font-weight="700">${esc(eq.switchCode || (eq.starred ? '★ ' : '') + (eq.gridCode || eq.id))}</text>
-            </g>`;
-        }
-
-        svg.innerHTML = html;
-        svg.querySelectorAll('.geo-eq-pin').forEach(g => {
-            g.addEventListener('click', () => {
-                const eq = feeder.equipments.find(e => e.id === g.dataset.eqId);
-                if (eq) openInfoSheet(eq, feeder);
-            });
-        });
-    }
-
+    // === Topology Panel ===
     function renderTopologyPanel(feeder) {
         const conns = feeder.connections || [];
         const active = conns.filter(c => c.reviewStatus !== 'rejected');
@@ -422,7 +671,6 @@
             <div class="metric-box"><div class="metric-val" style="color:var(--energized)">${verified}</div><div class="metric-lbl">已人工確認</div></div>
         `;
 
-        // Manual edge selects
         const eqOpts = feeder.equipments.map(eq => `<option value="${esc(eq.id)}">${esc(eq.switchCode || eq.id)} (${esc(eq.name.slice(0, 8))})</option>`).join('');
         $('manualFrom').innerHTML = eqOpts;
         $('manualTo').innerHTML = eqOpts;
@@ -438,10 +686,7 @@
         });
 
         $('connectionList').innerHTML = filtered.map(c => {
-            const cls = [
-                'list-item',
-                c.confidence === 'low' ? 'is-low' : (c.reviewStatus === 'needs_review' ? 'is-review' : '')
-            ].join(' ');
+            const cls = ['list-item', c.confidence === 'low' ? 'is-low' : (c.reviewStatus === 'needs_review' ? 'is-review' : '')].join(' ');
             const confBadge = c.confidence === 'low' ? 'badge-ug' : (c.confidence === 'medium' ? 'badge-warn' : 'badge-ok');
             const reasonsHtml = (c.reasons || []).map(r => `<span class="badge">${esc(r)}</span>`).join('');
             return `<div class="${cls}">
@@ -459,26 +704,25 @@
 
         $('connectionList').querySelectorAll('.js-conn-verify').forEach(b => b.addEventListener('click', () => {
             const c = feeder.connections.find(x => x.id === b.dataset.id);
-            if (c) { c.reviewStatus = 'verified'; c.confidence = 'high'; recomputeAndRenderAll(false); showToast('已標記為人工確認'); }
+            if (c) { c.reviewStatus = 'verified'; c.confidence = 'high'; recomputeAndRenderAll(false, false); showToast('已標記為人工確認'); }
         }));
         $('connectionList').querySelectorAll('.js-conn-reject').forEach(b => b.addEventListener('click', () => {
             const c = feeder.connections.find(x => x.id === b.dataset.id);
-            if (c) { c.reviewStatus = 'rejected'; recomputeAndRenderAll(false); showToast('已從拓樸移除連線'); }
+            if (c) { c.reviewStatus = 'rejected'; recomputeAndRenderAll(false, false); showToast('已從拓樸移除連線'); }
         }));
         $('connectionList').querySelectorAll('.js-conn-restore').forEach(b => b.addEventListener('click', () => {
             const c = feeder.connections.find(x => x.id === b.dataset.id);
-            if (c) { c.reviewStatus = 'needs_review'; recomputeAndRenderAll(false); showToast('已復原為待校正'); }
+            if (c) { c.reviewStatus = 'needs_review'; recomputeAndRenderAll(false, false); showToast('已復原為待校正'); }
         }));
     }
 
+    // === Simulation Panel ===
     function renderSimulationPanel(feeder) {
         const res = state.simResult;
         if (!res) return;
         $('parallelTieAlert').classList.toggle('hidden', !res.parallelTieWarning);
 
-        const custVal = res.customerImpact.hasData
-            ? `${res.customerImpact.totalCustomers}`
-            : '無資料';
+        const custVal = res.customerImpact.hasData ? `${res.customerImpact.totalCustomers}` : '無資料';
         const custLbl = res.customerImpact.hasData
             ? `影響戶數（低${res.customerImpact.lvCustomers}/高${res.customerImpact.hvCustomers}）`
             : '影響戶數（預留欄位）';
@@ -509,7 +753,7 @@
         $('switchList').querySelectorAll('.js-sim-sw').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.switchOverrides[btn.dataset.eq] = btn.dataset.next;
-                recomputeAndRenderAll(false);
+                recomputeAndRenderAll(false, false);
             });
         });
 
@@ -524,7 +768,7 @@
         `).join('') || `<div class="status-note">✅ 目前無受停電影響設備。</div>`;
     }
 
-    // Screenshot calibration canvas
+    // === Screenshot Calibration ===
     function redrawCalibCanvas() {
         const canvas = $('calibCanvas');
         if (!canvas || !state.calibImg) return;
@@ -533,35 +777,20 @@
         canvas.height = state.calibImg.height;
         ctx.drawImage(state.calibImg, 0, 0);
 
-        // Draw GCPs
         state.calibGcps.forEach((p, idx) => {
             ctx.fillStyle = '#ef4444';
-            ctx.beginPath();
-            ctx.arc(p.px, p.py, 7, 0, Math.PI * 2);
-            ctx.fill();
-            ctx.strokeStyle = '#ffffff';
-            ctx.lineWidth = 2;
-            ctx.stroke();
-            ctx.fillStyle = '#fef08a';
-            ctx.font = 'bold 14px sans-serif';
+            ctx.beginPath(); ctx.arc(p.px, p.py, 7, 0, Math.PI * 2); ctx.fill();
+            ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 2; ctx.stroke();
+            ctx.fillStyle = '#fef08a'; ctx.font = 'bold 14px sans-serif';
             ctx.fillText(`${idx + 1}:${p.sheetCode}-${p.corner}`, p.px + 10, p.py - 8);
         });
 
-        // Draw trace polyline
         if (state.tracePixels.length > 0) {
-            ctx.strokeStyle = '#c084fc';
-            ctx.lineWidth = 4;
-            ctx.beginPath();
-            state.tracePixels.forEach((pt, i) => {
-                if (i === 0) ctx.moveTo(pt[0], pt[1]);
-                else ctx.lineTo(pt[0], pt[1]);
-            });
+            ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 4; ctx.beginPath();
+            state.tracePixels.forEach((pt, i) => { if (i === 0) ctx.moveTo(pt[0], pt[1]); else ctx.lineTo(pt[0], pt[1]); });
             ctx.stroke();
             state.tracePixels.forEach(pt => {
-                ctx.fillStyle = '#a855f7';
-                ctx.beginPath();
-                ctx.arc(pt[0], pt[1], 5, 0, Math.PI * 2);
-                ctx.fill();
+                ctx.fillStyle = '#a855f7'; ctx.beginPath(); ctx.arc(pt[0], pt[1], 5, 0, Math.PI * 2); ctx.fill();
             });
         }
     }
@@ -571,63 +800,52 @@
         let extracted = null;
         if (window.pdfjsLib && window.pdfjsLib.getDocument) {
             try {
-                window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+                window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS_WORKER_SRC;
                 const pdf = await window.pdfjsLib.getDocument({ data: buf.slice(0) }).promise;
                 const page = await pdf.getPage(1);
-                const viewport = page.getViewport({ scale: 1 });
-                const canvas = $('diagramPdfCanvas');
-                canvas.width = viewport.width;
-                canvas.height = viewport.height;
-                await page.render({ canvasContext: canvas.getContext('2d'), viewport }).promise;
                 extracted = await PdfExt.extractFromPdfJsPage(page, window.pdfjsLib);
+                state.pdfDocCache.set(`file:${file.name}`, pdf);
             } catch (e) {
-                console.warn('PDF.js 解析失敗，改用離線純 JS fallback', e);
+                console.warn('PDF.js 抽取失敗，改用離線純 JS fallback', e);
             }
         }
-        if (!extracted) {
-            extracted = PdfExt.extractFromRawPdfBuffer(new Uint8Array(buf));
-        }
+        if (!extracted) extracted = PdfExt.extractFromRawPdfBuffer(new Uint8Array(buf));
 
-        const { topoRes, feeder } = await (async () => {
-            const hs = PdfExt.buildHotspotsFromText(extracted.textItems, { width: extracted.width, height: extracted.height }, {
-                substationsByCode: getSubstationsMap()
-            });
-            const tr = Topo.analyzeTopologyFromVectors(hs.equipments, extracted.paths, {
-                pageWidth: extracted.width,
-                pageHeight: extracted.height,
-                junctionDots: extracted.junctionDots,
-                undergroundCues: hs.undergroundCues,
-                undergroundMarkers: extracted.undergroundMarkers || []
-            });
-            const fid = file.name.replace(/\.pdf$/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'PRIVATE1';
-            const fd = Schema.normalizeFeeder({
-                feederId: fid,
-                name: `${file.name}（本機抽取）`,
-                isSyntheticDemo: false,
-                diagram: { fileRef: file.name, mimeType: 'application/pdf', page: 1, width: extracted.width, height: extracted.height, sourceType: 'visio_pdf' },
-                equipments: hs.equipments,
-                connections: tr.connections,
-                topologyStats: tr.topologyStats
-            }, getSubstationsMap());
-            return { topoRes: tr, feeder: fd };
-        })();
+        const hs = PdfExt.buildHotspotsFromText(extracted.textItems, { width: extracted.width, height: extracted.height }, {
+            substationsByCode: getSubstationsMap()
+        });
+        const tr = Topo.analyzeTopologyFromVectors(hs.equipments, extracted.paths, {
+            pageWidth: extracted.width,
+            pageHeight: extracted.height,
+            junctionDots: extracted.junctionDots,
+            undergroundCues: hs.undergroundCues,
+            undergroundMarkers: extracted.undergroundMarkers || []
+        });
 
-        if (!window.pdfjsLib && typeof PdfExt.renderExtractedPdfToSvg === 'function') {
-            const svgStr = PdfExt.renderExtractedPdfToSvg(extracted);
-            const svgBlob = new Blob([svgStr], { type: 'image/svg+xml' });
-            state.diagramAssets.set(file.name, { kind: 'svg', url: URL.createObjectURL(svgBlob), file });
-        } else {
-            state.diagramAssets.set(file.name, { kind: 'pdf', file });
-        }
+        const svgStr = typeof PdfExt.renderExtractedPdfToSvg === 'function' ? PdfExt.renderExtractedPdfToSvg(extracted) : '';
+        const fallbackUrl = svgStr ? URL.createObjectURL(new Blob([svgStr], { type: 'image/svg+xml' })) : null;
+        state.diagramAssets.set(file.name, { kind: 'pdf', file, fallbackUrl });
+
+        const fid = file.name.replace(/\.pdf$/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'PRIVATE1';
+        const feeder = Schema.normalizeFeeder({
+            feederId: fid,
+            name: `${file.name}（本機匯入）`,
+            isSyntheticDemo: false,
+            diagram: { fileRef: file.name, pdfRef: file.name, mimeType: 'application/pdf', page: 1, width: extracted.width, height: extracted.height, sourceType: 'visio_pdf' },
+            equipments: hs.equipments,
+            connections: tr.connections,
+            topologyStats: tr.topologyStats
+        }, getSubstationsMap());
 
         state.dataset = Schema.normalizeFeederDataset({
             substations: state.dataset?.substations || [],
             feeders: [feeder, ...(state.dataset?.feeders || [])]
         });
         state.activeFeederId = feeder.feederId;
+        state.renderedPdfKey = null;
+        state.hasFittedMapForFeeder = null;
         state.switchOverrides = {};
-        recomputeAndRenderAll(true);
-        return { extracted, topoRes, feeder };
+        recomputeAndRenderAll(true, true);
     }
 
     async function loadDemoData() {
@@ -635,9 +853,11 @@
         const json = await resp.json();
         state.dataset = Schema.normalizeFeederDataset(json);
         state.activeFeederId = state.dataset.feeders[0]?.feederId || null;
+        state.renderedPdfKey = null;
+        state.hasFittedMapForFeeder = null;
         state.switchOverrides = {};
         state.selectedEqId = null;
-        recomputeAndRenderAll(true);
+        recomputeAndRenderAll(true, true);
     }
 
     async function tryLoadPrivateFromQuery() {
@@ -645,7 +865,6 @@
             const sp = new URLSearchParams(window.location.search || '');
             const rel = (sp.get('private') || '').trim();
             if (!rel) return false;
-            // 安全限制：只允許載入已被 .gitignore 忽略的 private/ 或 local-feeders/ 相對路徑
             if (!/^(?:private|local-feeders)\/[A-Za-z0-9._/-]+\.json$/i.test(rel) || rel.includes('..')) {
                 showToast('私人快速載入只接受 private/ 或 local-feeders/ 下的 .json 檔');
                 return false;
@@ -655,13 +874,22 @@
             const json = await resp.json();
             state.dataset = Schema.normalizeFeederDataset(json);
             state.activeFeederId = state.dataset.feeders[0]?.feederId || null;
+            state.renderedPdfKey = null;
+            state.hasFittedMapForFeeder = null;
             state.switchOverrides = {};
             state.selectedEqId = null;
-            recomputeAndRenderAll(true);
-            showToast(`已從私人目錄載入 ${state.activeFeederId || ''}`);
+            recomputeAndRenderAll(true, true);
+            showToast(`已載入私人饋線 ${state.activeFeederId || ''}`);
             return true;
         } catch (e) {
             return false;
+        }
+    }
+
+    function refreshLayoutSizes() {
+        if (state.panZoom) state.panZoom.fitToViewport(14);
+        if (state.leafletMap) {
+            setTimeout(() => state.leafletMap.invalidateSize(), 60);
         }
     }
 
@@ -675,7 +903,7 @@
             $('btnThemeToggle').textContent = next === 'dark' ? '☀️' : '🌙';
         });
 
-        // Tabs
+        // 3 primary tabs
         document.querySelectorAll('.tab-item').forEach(btn => {
             btn.addEventListener('click', () => {
                 const target = btn.dataset.tab;
@@ -684,36 +912,72 @@
                     b.classList.toggle('active', active);
                     b.setAttribute('aria-selected', String(active));
                 });
-                const map = { viewer: 'tabViewer', geo: 'tabGeo', topology: 'tabTopology', sim: 'tabSim' };
+                const map = { dual: 'tabDual', topology: 'tabTopology', sim: 'tabSim' };
                 Object.entries(map).forEach(([k, id]) => $(id).classList.toggle('active', k === target));
-                if (target === 'viewer' && state.panZoom) state.panZoom.fitToViewport(20);
+                if (target === 'dual') refreshLayoutSizes();
+            });
+        });
+
+        $('btnJumpToDual').addEventListener('click', () => {
+            document.querySelector('.tab-item[data-tab="dual"]').click();
+        });
+
+        // Mobile layout switcher
+        document.querySelectorAll('.layout-pill').forEach(btn => {
+            btn.addEventListener('click', () => {
+                const layout = btn.dataset.layout;
+                state.mobileLayout = layout;
+                $('dualWorkspace').setAttribute('data-layout', layout);
+                document.querySelectorAll('.layout-pill').forEach(b => b.classList.toggle('active', b === btn));
+                refreshLayoutSizes();
             });
         });
 
         $('feederSelect').addEventListener('change', (e) => {
             state.activeFeederId = e.target.value;
+            state.renderedPdfKey = null;
+            state.hasFittedMapForFeeder = null;
             state.switchOverrides = {};
             closeInfoSheet();
-            recomputeAndRenderAll(true);
+            recomputeAndRenderAll(true, true);
         });
 
-        // Pan / Zoom controls
+        // PDF pan/zoom
         state.panZoom = PanZoomMod.createPanZoom($('diagramViewport'), $('diagramStage'), {
             contentWidth: 1200,
             contentHeight: 760
         });
-        $('btnZoomIn').addEventListener('click', () => state.panZoom.zoomBy(1.25));
-        $('btnZoomOut').addEventListener('click', () => state.panZoom.zoomBy(0.8));
-        $('btnZoomFit').addEventListener('click', () => state.panZoom.fitToViewport(20));
+        $('diagramViewport').addEventListener('pointerdown', () => {
+            $('diagramStage').classList.remove('smooth-pan');
+        });
+        $('btnZoomIn').addEventListener('click', () => { $('diagramStage').classList.remove('smooth-pan'); state.panZoom.zoomBy(1.25); });
+        $('btnZoomOut').addEventListener('click', () => { $('diagramStage').classList.remove('smooth-pan'); state.panZoom.zoomBy(0.8); });
+        $('btnZoomFit').addEventListener('click', () => { $('diagramStage').classList.remove('smooth-pan'); state.panZoom.fitToViewport(14); });
 
-        // Hotspot clicks (ignore drag)
+        $('btnToggleHotspots').addEventListener('click', (e) => {
+            state.showHotspotBoxes = !state.showHotspotBoxes;
+            e.target.classList.toggle('active', state.showHotspotBoxes);
+            $('hotspotLayer').classList.toggle('show-boxes', state.showHotspotBoxes);
+        });
+        $('btnToggleTopoOverlay').addEventListener('click', (e) => {
+            state.showTopoOverlay = !state.showTopoOverlay;
+            e.target.classList.toggle('active', state.showTopoOverlay);
+            renderViewer(getActiveFeeder(), false);
+        });
+
+        // Click transparent hotspot -> sync map + info card
         $('hotspotLayer').addEventListener('click', (e) => {
             if (state.panZoom && state.panZoom.wasDragged()) return;
-            const btn = e.target.closest('.hotspot-btn');
+            const btn = e.target.closest('.hotspot-hit');
             if (!btn) return;
+            selectEquipment(btn.dataset.eqId, 'pdf');
+        });
+
+        // Map tools
+        $('basemapSelect').addEventListener('change', (e) => switchBasemap(e.target.value));
+        $('btnFitMap').addEventListener('click', () => {
             const feeder = getActiveFeeder();
-            const eq = feeder?.equipments.find(x => x.id === btn.dataset.eqId);
-            if (eq) openInfoSheet(eq, feeder);
+            if (feeder) renderLeafletMap(feeder, true);
         });
 
         $('btnCloseSheet').addEventListener('click', closeInfoSheet);
@@ -737,16 +1001,11 @@
             const lineType = $('manualLineType').value;
             if (!feeder || !from || !to || from === to) return showToast('請選擇不同的起點與終點設備');
             feeder.connections.push({
-                id: `manual_${Date.now()}`,
-                from, to, lineType,
-                confidence: 'high',
-                confidenceScore: 1,
-                reviewStatus: 'manual',
-                reasons: ['人工補建連線'],
-                polyline: [],
-                geoPath: null
+                id: `manual_${Date.now()}`, from, to, lineType,
+                confidence: 'high', confidenceScore: 1, reviewStatus: 'manual',
+                reasons: ['人工補建連線'], polyline: [], geoPath: null
             });
-            recomputeAndRenderAll(false);
+            recomputeAndRenderAll(false, false);
             showToast(`已新增人工連線 ${from} ↔ ${to}`);
         });
 
@@ -765,30 +1024,29 @@
         // Simulation
         $('chkIncludeUnverified').addEventListener('change', (e) => {
             state.includeUnverifiedEdges = e.target.checked;
-            recomputeAndRenderAll(false);
+            recomputeAndRenderAll(false, false);
         });
         $('btnResetSwitches').addEventListener('click', () => {
             state.switchOverrides = {};
-            recomputeAndRenderAll(false);
+            recomputeAndRenderAll(false, false);
             showToast('已恢復所有開關預設狀態');
         });
 
-        // Screenshot calibration
+        // Calibration Modal
+        $('btnOpenCalibModal').addEventListener('click', () => $('calibModal').classList.remove('hidden'));
+        $('btnCloseCalibModal').addEventListener('click', () => $('calibModal').classList.add('hidden'));
+
         $('screenshotFileInput').addEventListener('change', (e) => {
             const file = e.target.files?.[0];
             if (!file) return;
-            const url = URL.createObjectURL(file);
             const img = new Image();
             img.onload = () => {
-                state.calibImg = img;
-                state.calibGcps = [];
-                state.tracePixels = [];
-                state.calibResult = null;
+                state.calibImg = img; state.calibGcps = []; state.tracePixels = []; state.calibResult = null;
                 $('calibStageWrap').classList.remove('hidden');
                 $('calibStatusText').textContent = `已載入本機截圖：${file.name} (${img.width}×${img.height})。請點選圖號格角點。`;
                 redrawCalibCanvas();
             };
-            img.src = url;
+            img.src = URL.createObjectURL(file);
         });
 
         $('calibModeSelect').addEventListener('change', (e) => {
@@ -824,13 +1082,8 @@
             const feeder = getActiveFeeder();
             if (feeder) {
                 feeder.geoReference.screenshotCalibration = {
-                    imageRef: 'local-screenshot',
-                    imageWidth: state.calibImg?.width || null,
-                    imageHeight: state.calibImg?.height || null,
-                    method: res.method,
-                    gridControlPoints: res.gridControlPoints,
-                    transformMatrix: res.transformMatrix,
-                    rmseMeters: res.rmseMeters
+                    imageRef: 'local-screenshot', imageWidth: state.calibImg?.width || null, imageHeight: state.calibImg?.height || null,
+                    method: res.method, gridControlPoints: res.gridControlPoints, transformMatrix: res.transformMatrix, rmseMeters: res.rmseMeters
                 };
             }
             $('calibStatusText').textContent = `✅ 對位成功（${res.method}，${res.pointCount} 點，RMSE: ${res.rmseMeters} m）`;
@@ -839,34 +1092,24 @@
 
         $('btnSaveTrace').addEventListener('click', () => {
             if (!state.calibResult) return showToast('請先完成「求解仿射對位」');
-            if (state.tracePixels.length < 2) return showToast('請在截圖上至少點選 2 個折線節點');
+            if (state.tracePixels.length < 2) return showToast('請至少點選 2 個折線節點');
             const feeder = getActiveFeeder();
             const conn = feeder?.connections.find(c => c.id === $('traceConnSelect').value);
             if (!conn) return;
-            const pts = state.tracePixels.map(p => {
-                const g = Georef.pixelToGeo(p[0], p[1], state.calibResult);
-                return [g.lat, g.lng];
-            });
+            const pts = state.tracePixels.map(p => { const g = Georef.pixelToGeo(p[0], p[1], state.calibResult); return [g.lat, g.lng]; });
             conn.geoPath = {
-                coordSystem: 'WGS84',
-                points: pts,
-                source: 'screenshot_digitized',
-                isUndergroundRoute: conn.lineType === 'underground',
-                verified: false,
-                notes: '由本機私人截圖格線對位描繪'
+                coordSystem: 'WGS84', points: pts, source: 'screenshot_digitized',
+                isUndergroundRoute: conn.lineType === 'underground', verified: false, notes: '由本機私人截圖格線對位描繪'
             };
             state.tracePixels = [];
             redrawCalibCanvas();
-            recomputeAndRenderAll(false);
+            recomputeAndRenderAll(false, false);
             showToast(`已儲存 ${pts.length} 點地理折線至 ${conn.from} ↔ ${conn.to}`);
         });
 
         $('btnClearCalib').addEventListener('click', () => {
-            state.calibGcps = [];
-            state.tracePixels = [];
-            state.calibResult = null;
-            $('gcpList').innerHTML = '';
-            redrawCalibCanvas();
+            state.calibGcps = []; state.tracePixels = []; state.calibResult = null;
+            $('gcpList').innerHTML = ''; redrawCalibCanvas();
             $('calibStatusText').textContent = '已清除控制點與描繪折線。';
         });
 
@@ -889,8 +1132,10 @@
                     const merged = Schema.normalizeFeederDataset(res.jsons[0].parsed);
                     state.dataset = merged;
                     state.activeFeederId = merged.feeders[0]?.feederId || state.activeFeederId;
+                    state.renderedPdfKey = null;
+                    state.hasFittedMapForFeeder = null;
                     state.switchOverrides = {};
-                    recomputeAndRenderAll(true);
+                    recomputeAndRenderAll(true, true);
                 }
                 status.textContent = `已匯入 JSON ${res.jsons.length} 份、圖檔 ${res.diagrams.size} 份（配對成功 ${res.paired.length}）。${res.errors.join(' ')}`;
                 showToast('私人檔案匯入完成');
@@ -906,17 +1151,16 @@
             if (token) Loader.setSessionToken('private-url', token);
             $('privateUrlStatus').textContent = '連線中...';
             const res = await Loader.fetchPrivateResource(url, { authType, token, scope: 'private-url', responseType: 'json' });
-            if (!res.ok) {
-                $('privateUrlStatus').textContent = `❌ ${res.error}`;
-                return;
-            }
+            if (!res.ok) { $('privateUrlStatus').textContent = `❌ ${res.error}`; return; }
             try {
                 const ds = Schema.normalizeFeederDataset(res.data);
                 state.dataset = ds;
                 state.activeFeederId = ds.feeders[0]?.feederId || null;
+                state.renderedPdfKey = null;
+                state.hasFittedMapForFeeder = null;
                 state.switchOverrides = {};
-                recomputeAndRenderAll(true);
-                $('privateUrlStatus').textContent = `✅ 已從私人 URL 載入 ${ds.feeders.length} 條饋線（權杖僅存記憶體）`;
+                recomputeAndRenderAll(true, true);
+                $('privateUrlStatus').textContent = `✅ 已載入 ${ds.feeders.length} 條饋線（權杖僅存記憶體）`;
                 $('privateModal').classList.add('hidden');
             } catch (err) {
                 $('privateUrlStatus').textContent = `❌ JSON 格式錯誤：${err.message || err}`;
@@ -931,16 +1175,13 @@
 
         $('btnReloadDemo').addEventListener('click', async () => {
             state.diagramAssets.clear();
+            state.pdfDocCache.clear();
             await loadDemoData();
             $('privateModal').classList.add('hidden');
             showToast('已載回 CF54 示範假資料');
         });
 
-        window.addEventListener('resize', () => {
-            if (state.panZoom && $('tabViewer').classList.contains('active')) {
-                state.panZoom.fitToViewport(20);
-            }
-        });
+        window.addEventListener('resize', refreshLayoutSizes);
     }
 
     async function init() {

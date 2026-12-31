@@ -124,8 +124,10 @@ export function extractPdfFileToFeeder(pdfPath, opts) {
         name: options.name || `${id} 簡圖（私人 PDF 抽取）`,
         isSyntheticDemo: false,
         diagram: {
-            fileRef: options.fileRef || baseName,
-            mimeType: options.fileRef && options.fileRef.endsWith('.svg') ? 'image/svg+xml' : 'application/pdf',
+            fileRef: options.pdfRef || options.fileRef || baseName,
+            pdfRef: options.pdfRef || baseName,
+            fallbackSvgRef: options.fallbackSvgRef || null,
+            mimeType: 'application/pdf',
             page: 1,
             width: extracted.width,
             height: extracted.height,
@@ -188,13 +190,17 @@ if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToP
     }
     const gridSheets = flags['grid-sheets'] ? String(flags['grid-sheets']).split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : [];
     const svgOut = flags.svg ? String(flags.svg) : null;
-    const fileRef = svgOut && output ? path.relative(path.resolve(path.dirname(output), '..'), path.resolve(svgOut)).replace(/\\/g, '/') : undefined;
+    const baseDir = output ? path.resolve(path.dirname(output), '..') : path.dirname(path.resolve(input));
+    const pdfRef = path.relative(baseDir, path.resolve(input)).replace(/\\/g, '/');
+    const fallbackSvgRef = svgOut ? path.relative(baseDir, path.resolve(svgOut)).replace(/\\/g, '/') : null;
 
     const res = extractPdfFileToFeeder(input, {
         feederId: flags.feeder ? String(flags.feeder).toUpperCase() : undefined,
         substations,
         gridSheets,
-        fileRef
+        pdfRef,
+        fallbackSvgRef,
+        fileRef: pdfRef
     });
 
     if (svgOut) {

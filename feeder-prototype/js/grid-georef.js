@@ -502,6 +502,70 @@
         };
     }
 
+    /**
+     * 計算地圖標記顯示位置（不修改 eq.geo 真實座標）。
+     * 若多台設備共用同一組 (lat, lng)（如同一配電室內的多顆開關），
+     * 保留主節點在原始真實座標，其餘節點以約 4.5m 半徑圓形微調錯開，確保 Leaflet 每個標記皆可點擊。
+     */
+    function computeDisplayMarkerPositions(equipments, options) {
+        const radiusDeg = (options && typeof options.radiusDeg === 'number') ? options.radiusDeg : 0.000045;
+        const groups = new Map();
+        (equipments || []).forEach((eq) => {
+            if (!eq || !eq.geo || !Number.isFinite(eq.geo.lat) || !Number.isFinite(eq.geo.lng)) return;
+            const key = `${eq.geo.lat.toFixed(6)},${eq.geo.lng.toFixed(6)}`;
+            if (!groups.has(key)) groups.set(key, []);
+            groups.get(key).push(eq);
+        });
+
+        const posMap = new Map();
+        for (const items of groups.values()) {
+            // 優先讓配電室 / 電源 / 變壓器保留中心真實座標
+            items.sort((a, b) => {
+                const rank = (e) => (e.type === 'source' ? 0 : e.type === 'junction' ? 1 : e.type === 'transformer' ? 2 : 3);
+                return rank(a) - rank(b);
+            });
+            items.forEach((eq, idx) => {
+                const lat = eq.geo.lat;
+                const lng = eq.geo.lng;
+                if (idx === 0 || items.length === 1) {
+                    posMap.set(eq.id, { displayLat: lat, displayLng: lng, offsetApplied: false, groupSize: items.length });
+                } else {
+                    const count = items.length - 1;
+                    const angle = (2 * Math.PI * (idx - 1)) / count;
+                    // 台灣緯度 ~25°N，經度度距約為緯度的 cos(25°) 倍
+                    const dLat = radiusDeg * Math.sin(angle);
+                    const dLng = (radiusDeg * Math.cos(angle)) / Math.cos(lat * Math.PI / 180);
+                    posMap.set(eq.id, {
+                        displayLat: Number((lat + dLat).toFixed(6)),
+                        displayLng: Number((lng + dLng).toFixed(6)),
+                        offsetApplied: true,
+                        groupSize: items.length
+                    });
+                }
+            });
+        }
+        return posMap;
+    }
+
+    /**
+     * 決定簡圖渲染方式：優先使用 PDF.js 渲染原 PDF，無 PDF.js 或僅有 SVG 時退回 SVG。
+     */
+    function resolveDiagramRenderPlan(diagram, hasPdfJs) {
+        const d = diagram || {};
+        const pdfRef = d.pdfRef || (d.fileRef && String(d.fileRef).toLowerCase().endsWith('.pdf') ? d.fileRef : null);
+        const fallbackSvgRef = d.fallbackSvgRef || (d.fileRef && String(d.fileRef).toLowerCase().endsWith('.svg') ? d.fileRef : null);
+        if (pdfRef && hasPdfJs) {
+            return { mode: 'pdfjs', src: pdfRef, fallbackSrc: fallbackSvgRef || null };
+        }
+        if (fallbackSvgRef) {
+            return { mode: 'svg', src: fallbackSvgRef, fallbackSrc: null };
+        }
+        if (pdfRef) {
+            return { mode: 'pdfjs', src: pdfRef, fallbackSrc: null };
+        }
+        return { mode: 'svg', src: null, fallbackSrc: null };
+    }
+
     return {
         TAIPOWER_ZONES,
         SHEET_WIDTH_M,
@@ -516,6 +580,8 @@
         pixelToGeo,
         geoToPixel,
         twd67ToPixel,
-        alignFeederEquipmentToGeo
+        alignFeederEquipmentToGeo,
+        computeDisplayMarkerPositions,
+        resolveDiagramRenderPlan
     };
 }));

@@ -4,7 +4,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
-    <title>饋線簡圖原型 · NoPower Feeder Prototype</title>
+    <title>饋線簡圖雙窗連動 · NoPower Feeder Prototype</title>
+    <link rel="icon" type="image/png" href="../favicon.png">
     <script>
         (function () {
             try {
@@ -18,6 +19,8 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
     <link rel="stylesheet" href="styles.css">
 </head>
 
@@ -26,10 +29,10 @@
         <!-- Top Bar -->
         <header class="proto-header glass-bar">
             <div class="brand-group">
-                <a href="../index.html" class="back-link" title="返回 NoPower 地圖">←</a>
-                <div>
+                <a href="../index.html" class="back-link" title="返回 NoPower 主地圖">←</a>
+                <div class="brand-text">
                     <div class="brand-title-row">
-                        <h1 class="brand-title">饋線簡圖原型</h1>
+                        <h1 class="brand-title">饋線簡圖雙窗連動</h1>
                         <span id="demoBadge" class="badge badge-warn">示範假資料</span>
                     </div>
                     <p id="substationSubtitle" class="brand-subtitle">CF 茄苳變電所（示範） · CF54</p>
@@ -42,116 +45,102 @@
             </div>
         </header>
 
-        <!-- Primary Mobile-First Navigation Tabs -->
+        <!-- Primary 3-Tab Navigation (Default: 雙窗連動) -->
         <nav class="proto-tabs" role="tablist" aria-label="原型功能分頁">
-            <button type="button" class="tab-item active" data-tab="viewer" role="tab" aria-selected="true">📐 簡圖檢視</button>
-            <button type="button" class="tab-item" data-tab="geo" role="tab" aria-selected="false">🗺️ 地理對位</button>
+            <button type="button" class="tab-item active" data-tab="dual" role="tab" aria-selected="true">🔗 雙窗連動</button>
             <button type="button" class="tab-item" data-tab="topology" role="tab" aria-selected="false">🧠 拓樸校正</button>
             <button type="button" class="tab-item" data-tab="sim" role="tab" aria-selected="false">⚡ 開關模擬</button>
         </nav>
 
         <!-- Main Workspace -->
         <main class="proto-main">
-            <!-- Tab 1: Diagram Viewer -->
-            <section id="tabViewer" class="tab-panel active" role="tabpanel">
-                <div id="diagramViewport" class="diagram-viewport" aria-label="可縮放平移的饋線簡圖檢視區">
-                    <div id="diagramStage" class="diagram-stage">
-                        <div id="diagramBaseLayer" class="diagram-base-layer"></div>
-                        <canvas id="diagramPdfCanvas" class="diagram-pdf-canvas hidden"></canvas>
-                        <svg id="diagramOverlaySvg" class="diagram-overlay-svg" viewBox="0 0 1200 760"></svg>
-                        <div id="hotspotLayer" class="hotspot-layer"></div>
-                    </div>
-
-                    <!-- Floating Controls -->
-                    <div class="viewer-controls">
-                        <button type="button" id="btnZoomIn" class="float-btn" title="放大" aria-label="放大">＋</button>
-                        <button type="button" id="btnZoomOut" class="float-btn" title="縮小" aria-label="縮小">－</button>
-                        <button type="button" id="btnZoomFit" class="float-btn" title="置中適應" aria-label="置中適應">⌖</button>
-                    </div>
-
-                    <!-- Legend -->
-                    <div class="viewer-legend glass-chip">
-                        <span class="lg-item"><i class="dot dot-energized"></i>供電</span>
-                        <span class="lg-item"><i class="dot dot-deenergized"></i>停電</span>
-                        <span class="lg-item"><i class="dot dot-backfed"></i>轉供</span>
-                        <span class="lg-item"><i class="dot dot-ug"></i>地下/待校正</span>
-                    </div>
-
-                    <!-- Bottom Live Impact Pill -->
-                    <button type="button" id="impactSummaryPill" class="impact-pill glass-chip">
-                        正常供電 · 0 台受影響
-                    </button>
+            <!-- Tab 1 (Default): Dual-Pane Linked Viewer -->
+            <section id="tabDual" class="tab-panel active" role="tabpanel">
+                <!-- Mobile Pane Switcher (< 960px) -->
+                <div class="mobile-layout-bar" role="group" aria-label="手機版檢視配置">
+                    <button type="button" class="layout-pill active" data-layout="split">上下雙窗</button>
+                    <button type="button" class="layout-pill" data-layout="pdf">只看簡圖</button>
+                    <button type="button" class="layout-pill" data-layout="map">只看地圖</button>
                 </div>
-            </section>
 
-            <!-- Tab 2: Georeference & Screenshot Calibration -->
-            <section id="tabGeo" class="tab-panel" role="tabpanel">
-                <div class="split-layout">
-                    <div class="card geo-map-card">
-                        <div class="card-head">
-                            <div>
-                                <h2>圖號格線地理對位（WGS84 / TWD67）</h2>
-                                <p class="card-sub">紅框：台電 800m×500m 圖幅 · 黃框：饋線範圍 · 紫線：實際/地下路徑折線（隨開關模擬即時變色）</p>
+                <div id="dualWorkspace" class="dual-workspace" data-layout="split">
+                    <!-- Pane A: Authentic Original PDF Viewer + Transparent Clickable Hotspots -->
+                    <div class="pane pane-pdf" aria-label="原圖 PDF 簡圖視窗">
+                        <div class="pane-head">
+                            <div class="pane-title-group">
+                                <span class="pane-title">📐 原圖簡圖</span>
+                                <span id="pdfRenderBadge" class="badge">載入中</span>
                             </div>
-                            <span id="geoAlignStats" class="badge badge-accent">對位 0/0</span>
+                            <div class="pane-tools">
+                                <button type="button" id="btnToggleHotspots" class="mini-btn active" title="顯示/隱藏透明熱區邊框">熱區框</button>
+                                <button type="button" id="btnToggleTopoOverlay" class="mini-btn" title="疊加實驗性拓樸線（預設關閉以保持原圖清晰）">拓樸線</button>
+                                <button type="button" id="btnZoomOut" class="mini-btn" title="縮小" aria-label="縮小">－</button>
+                                <button type="button" id="btnZoomIn" class="mini-btn" title="放大" aria-label="放大">＋</button>
+                                <button type="button" id="btnZoomFit" class="mini-btn" title="滿版置中" aria-label="滿版置中">滿版</button>
+                            </div>
                         </div>
-                        <div class="geo-svg-wrap">
-                            <svg id="geoMapSvg" class="geo-map-svg" viewBox="0 0 900 520" role="img" aria-label="台電圖號格線與設備地理對位圖"></svg>
-                        </div>
-                        <div class="geo-legend-row">
-                            <span class="lg-item"><i class="swatch swatch-red"></i>圖號格線</span>
-                            <span class="lg-item"><i class="swatch swatch-yellow"></i>饋線範圍</span>
-                            <span class="lg-item"><i class="swatch swatch-purple"></i>地下/實際折線</span>
-                            <span class="lg-item"><i class="dot dot-substation"></i>變電所 CF</span>
+
+                        <div id="diagramViewport" class="diagram-viewport" aria-label="可縮放平移的 PDF 原圖檢視區">
+                            <div id="diagramStage" class="diagram-stage">
+                                <div id="diagramBaseLayer" class="diagram-base-layer"></div>
+                                <canvas id="diagramPdfCanvas" class="diagram-pdf-canvas hidden"></canvas>
+                                <svg id="diagramOverlaySvg" class="diagram-overlay-svg hidden" viewBox="0 0 1200 760"></svg>
+                                <div id="hotspotLayer" class="hotspot-layer show-boxes"></div>
+                            </div>
+
+                            <!-- Live Outage Pill -->
+                            <button type="button" id="impactSummaryPill" class="impact-pill glass-chip">
+                                ✅ 正常供電 · 0 台受影響
+                            </button>
                         </div>
                     </div>
 
-                    <div class="card">
-                        <div class="card-head">
-                            <div>
-                                <h2>私人截圖格線對位 & 折線描繪（選用）</h2>
-                                <p class="card-sub">截圖僅留在本機瀏覽器記憶體，不會上傳或 commit。點選 2 個以上圖號格角點即可求解轉換並計算 RMSE。</p>
+                    <!-- Pane B: Real Leaflet Map (電子地圖 / 魯地圖 / Google / OSM) -->
+                    <div class="pane pane-map" aria-label="實際地理位置地圖視窗">
+                        <div class="pane-head">
+                            <div class="pane-title-group">
+                                <span class="pane-title">🗺️ 實際地理位置</span>
+                                <span id="geoAlignStats" class="badge badge-accent">對位 0/0</span>
+                            </div>
+                            <div class="pane-tools">
+                                <select id="basemapSelect" class="mini-select" aria-label="切換底圖">
+                                    <option value="emap">電子地圖</option>
+                                    <option value="rudy">魯地圖</option>
+                                    <option value="gmap">Google 街道</option>
+                                    <option value="ghyb">Google 混合</option>
+                                    <option value="osm">OSM</option>
+                                </select>
+                                <button type="button" id="btnFitMap" class="mini-btn" title="置中全部設備">置中</button>
+                                <button type="button" id="btnOpenCalibModal" class="mini-btn" title="私人截圖格線對位工具">📐 對位</button>
                             </div>
                         </div>
-                        <div class="calib-controls">
-                            <label class="file-label pill-btn">
-                                匯入本機截圖 (PNG/JPG)
-                                <input type="file" id="screenshotFileInput" accept="image/png,image/jpeg,image/webp" hidden>
-                            </label>
-                            <select id="calibModeSelect" class="input-sm">
-                                <option value="gcp">模式：點選圖號格線角點</option>
-                                <option value="trace">模式：描繪地下線 geoPath 折線</option>
-                            </select>
-                            <select id="gcpSheetSelect" class="input-sm"></select>
-                            <select id="gcpCornerSelect" class="input-sm">
-                                <option value="SW">SW（左下角）</option>
-                                <option value="NW">NW（左上角）</option>
-                                <option value="NE">NE（右上角）</option>
-                                <option value="SE">SE（右下角）</option>
-                                <option value="CENTER">CENTER（格中心）</option>
-                            </select>
-                            <select id="traceConnSelect" class="input-sm hidden"></select>
-                            <button type="button" id="btnFitCalib" class="pill-btn pill-accent">求解仿射對位</button>
-                            <button type="button" id="btnSaveTrace" class="pill-btn hidden">儲存折線至連線</button>
-                            <button type="button" id="btnClearCalib" class="pill-btn">清除控制點</button>
+
+                        <div class="map-pane-body">
+                            <div id="leafletMap" class="leaflet-map-el"></div>
+                            <div id="geoFallbackWrap" class="geo-fallback-wrap hidden">
+                                <div class="fallback-banner">離線模式：無法載入 Leaflet 圖磚，顯示台電圖號格線向量對位圖</div>
+                                <svg id="geoMapSvg" class="geo-map-svg" viewBox="0 0 900 520" role="img" aria-label="台電圖號格線與設備地理對位備援圖"></svg>
+                            </div>
+                            <div class="map-legend glass-chip">
+                                <span class="lg-item"><i class="dot dot-energized"></i>供電</span>
+                                <span class="lg-item"><i class="dot dot-deenergized"></i>停電</span>
+                                <span class="lg-item"><i class="dot dot-backfed"></i>轉供</span>
+                                <span class="lg-item"><i class="swatch swatch-red"></i>圖幅</span>
+                                <span class="lg-item"><i class="swatch swatch-purple"></i>地下線</span>
+                            </div>
                         </div>
-                        <div id="calibStatusText" class="status-note">尚未匯入私人截圖（目前顯示上方純向量圖號格線對位圖）。</div>
-                        <div id="calibStageWrap" class="calib-stage-wrap hidden">
-                            <canvas id="calibCanvas" class="calib-canvas"></canvas>
-                        </div>
-                        <div id="gcpList" class="gcp-list"></div>
                     </div>
                 </div>
             </section>
 
-            <!-- Tab 3: Experimental Topology Review -->
+            <!-- Tab 2: Experimental Topology Review -->
             <section id="tabTopology" class="tab-panel" role="tabpanel">
                 <div class="panel-scroll">
                     <div class="card">
                         <div class="card-head">
                             <div>
                                 <h2>實驗性拓樸判讀與人工校正清單</h2>
-                                <p class="card-sub">地下高壓線（虛線/電纜色/管路平行密集走線）與無接點交叉一律誠實標記待校正，不會假裝正確。</p>
+                                <p class="card-sub">地下高壓線（波浪線/虛線/電纜色/管路平行密集走線）與無接點交叉一律誠實標記待校正，不會假裝正確。</p>
                             </div>
                             <div class="row-actions">
                                 <button type="button" id="btnExportJson" class="pill-btn pill-accent">匯出 JSON</button>
@@ -181,7 +170,7 @@
                 </div>
             </section>
 
-            <!-- Tab 4: Switch Outage Simulation -->
+            <!-- Tab 3: Switch Outage Simulation -->
             <section id="tabSim" class="tab-panel" role="tabpanel">
                 <div class="panel-scroll">
                     <div id="parallelTieAlert" class="alert-banner hidden">
@@ -191,9 +180,12 @@
                         <div class="card-head">
                             <div>
                                 <h2>開關狀態模擬（停電範圍雛形）</h2>
-                                <p class="card-sub">切換開關開/關即刻重算下游受影響設備與變色；目前尚無用戶數資料，影響戶數先以設備數替代並保留欄位。</p>
+                                <p class="card-sub">切換開關開/關即刻重算下游受影響設備，回到「雙窗連動」可同時在原圖 PDF 與實際地圖看到停電紅標。</p>
                             </div>
-                            <button type="button" id="btnResetSwitches" class="pill-btn">恢復預設</button>
+                            <div class="row-actions">
+                                <button type="button" id="btnJumpToDual" class="pill-btn pill-accent">🔗 回雙窗檢視</button>
+                                <button type="button" id="btnResetSwitches" class="pill-btn">恢復預設</button>
+                            </div>
                         </div>
 
                         <label class="toggle-line">
@@ -217,7 +209,7 @@
             </section>
         </main>
 
-        <!-- Equipment Info Bottom Sheet / Card -->
+        <!-- Compact Equipment Info Card -->
         <div id="infoSheet" class="info-sheet hidden" role="dialog" aria-label="設備資訊卡">
             <div class="sheet-head">
                 <div>
@@ -243,7 +235,7 @@
 
                 <div class="modal-section">
                     <h3>方式 A：本機檔案匯入（支援多檔配對）</h3>
-                    <p class="card-sub">可一次選取：饋線/變電所 JSON、Visio 簡圖 PDF、SVG。若為真實 PDF，系統會自動嘗試抽取文字座標與向量拓樸。</p>
+                    <p class="card-sub">可一次選取：饋線/變電所 JSON、Visio 簡圖 PDF、SVG。若匯入真實 PDF，會優先用 PDF.js 渲染原圖並自動抽取文字熱區。</p>
                     <label class="file-label pill-btn pill-accent">
                         選擇本機 PDF / JSON / SVG
                         <input type="file" id="privateFileInput" accept=".json,.pdf,.svg" multiple hidden>
@@ -271,9 +263,49 @@
 
                 <div class="modal-section">
                     <h3>公開切換方式</h3>
-                    <p class="card-sub">未來若要公開部署，只需於 <code>private-loader.js</code> 修改 <code>FEEDER_ACCESS_CONFIG.publicManifestUrl</code>，把去敏後資料放到公開路徑即可，UI 程式不需重寫。</p>
+                    <p class="card-sub">未來若要公開部署，只需於 <code>private-loader.js</code> 修改 <code>FEEDER_ACCESS_CONFIG.publicManifestUrl</code>，把去敏後資料放到公開路徑即可。</p>
                     <button type="button" id="btnReloadDemo" class="pill-btn">載回 CF54 示範假資料</button>
                 </div>
+            </div>
+        </div>
+
+        <!-- Screenshot Grid Calibration & Polyline Trace Modal -->
+        <div id="calibModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="私人截圖圖號格線對位工具">
+            <div class="modal-card modal-wide">
+                <div class="card-head">
+                    <div>
+                        <h2>📐 私人截圖格線對位 & 地下線折線描繪</h2>
+                        <p class="card-sub">截圖僅留在本機瀏覽器記憶體，不會上傳或 commit。點選 2 個以上圖號格角點即可求解轉換並計算 RMSE。</p>
+                    </div>
+                    <button type="button" id="btnCloseCalibModal" class="icon-btn" aria-label="關閉">✕</button>
+                </div>
+                <div class="calib-controls">
+                    <label class="file-label pill-btn">
+                        匯入本機截圖 (PNG/JPG)
+                        <input type="file" id="screenshotFileInput" accept="image/png,image/jpeg,image/webp" hidden>
+                    </label>
+                    <select id="calibModeSelect" class="input-sm">
+                        <option value="gcp">模式：點選圖號格線角點</option>
+                        <option value="trace">模式：描繪地下線 geoPath 折線</option>
+                    </select>
+                    <select id="gcpSheetSelect" class="input-sm"></select>
+                    <select id="gcpCornerSelect" class="input-sm">
+                        <option value="SW">SW（左下角）</option>
+                        <option value="NW">NW（左上角）</option>
+                        <option value="NE">NE（右上角）</option>
+                        <option value="SE">SE（右下角）</option>
+                        <option value="CENTER">CENTER（格中心）</option>
+                    </select>
+                    <select id="traceConnSelect" class="input-sm hidden"></select>
+                    <button type="button" id="btnFitCalib" class="pill-btn pill-accent">求解仿射對位</button>
+                    <button type="button" id="btnSaveTrace" class="pill-btn hidden">儲存折線至連線</button>
+                    <button type="button" id="btnClearCalib" class="pill-btn">清除控制點</button>
+                </div>
+                <div id="calibStatusText" class="status-note">尚未匯入私人截圖。</div>
+                <div id="calibStageWrap" class="calib-stage-wrap hidden">
+                    <canvas id="calibCanvas" class="calib-canvas"></canvas>
+                </div>
+                <div id="gcpList" class="gcp-list"></div>
             </div>
         </div>
 
@@ -295,6 +327,12 @@
     <script>window.__proj4FallbackGuard();</script>
     <script src="../core.js"></script>
 
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" onerror="console.warn('Leaflet CDN 無法載入，將使用離線 SVG 圖號格線備援圖')"></script>
+
+    <!-- Optional PDF.js CDN for authentic PDF original rendering -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" onerror="console.warn('PDF.js CDN 無法載入，將使用離線向量 SVG 備援')"></script>
+
     <!-- Prototype UMD Modules -->
     <script src="js/feeder-schema.js"></script>
     <script src="js/grid-georef.js"></script>
@@ -303,9 +341,6 @@
     <script src="js/outage-simulator.js"></script>
     <script src="js/private-loader.js"></script>
     <script src="js/viewer-panzoom.js"></script>
-
-    <!-- Optional PDF.js CDN for live browser PDF rendering & vector operator extraction -->
-    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" onerror="console.warn('PDF.js CDN 無法載入，將使用離線純 JS PDF 解析 fallback')"></script>
 
     <script src="js/app.js"></script>
 </body>

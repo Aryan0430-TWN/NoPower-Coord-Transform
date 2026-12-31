@@ -444,6 +444,42 @@ async function main() {
         assert.equal(res.connections[0].reviewStatus, 'needs_review');
     });
 
+    // 8. Dual-Pane Helper Tests (Marker Micro-Offset & PDF.js Render Plan)
+    await test('8.1 computeDisplayMarkerPositions fans co-located pins without mutating true eq.geo', () => {
+        const eqs = [
+            { id: 'V1', type: 'junction', geo: { lat: 25.06228, lng: 121.649402 } },
+            { id: 'SW_A', type: 'switch', geo: { lat: 25.06228, lng: 121.649402 } },
+            { id: 'SW_B', type: 'switch', geo: { lat: 25.06228, lng: 121.649402 } },
+            { id: 'OTHER', type: 'switch', geo: { lat: 25.066, lng: 121.655 } }
+        ];
+        const map = Georef.computeDisplayMarkerPositions(eqs);
+        assert.equal(map.get('V1').offsetApplied, false);
+        assert.equal(map.get('V1').displayLat, 25.06228);
+        assert.equal(map.get('SW_A').offsetApplied, true);
+        assert.equal(map.get('SW_B').offsetApplied, true);
+        assert.notEqual(map.get('SW_A').displayLng, map.get('SW_B').displayLng);
+        assert.equal(map.get('OTHER').offsetApplied, false);
+        // True eq.geo must remain untouched
+        assert.equal(eqs[1].geo.lat, 25.06228);
+        assert.equal(eqs[1].geo.lng, 121.649402);
+    });
+
+    await test('8.2 resolveDiagramRenderPlan prefers PDF.js for PDF diagrams and falls back to SVG', () => {
+        const diag = { fileRef: 'private/demo.pdf', pdfRef: 'private/demo.pdf', fallbackSvgRef: 'private/demo.svg' };
+        const p1 = Georef.resolveDiagramRenderPlan(diag, true);
+        assert.equal(p1.mode, 'pdfjs');
+        assert.equal(p1.src, 'private/demo.pdf');
+        assert.equal(p1.fallbackSrc, 'private/demo.svg');
+
+        const p2 = Georef.resolveDiagramRenderPlan(diag, false);
+        assert.equal(p2.mode, 'svg');
+        assert.equal(p2.src, 'private/demo.svg');
+
+        const p3 = Georef.resolveDiagramRenderPlan({ fileRef: 'demo.svg' }, true);
+        assert.equal(p3.mode, 'svg');
+        assert.equal(p3.src, 'demo.svg');
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }
