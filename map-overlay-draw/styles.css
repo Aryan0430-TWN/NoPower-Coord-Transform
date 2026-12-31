@@ -165,9 +165,10 @@ html, body {
     position: absolute;
     top: 10px;
     left: 10px;
-    width: 288px;
+    width: 304px;
     max-height: calc(100% - 86px);
     overflow-y: auto;
+    overflow-x: hidden;
     border-radius: 16px;
     padding: 10px 12px;
     z-index: 520;
@@ -434,6 +435,9 @@ html, body {
     font-weight: 700;
     z-index: 1000;
     box-shadow: var(--shadow);
+    pointer-events: none;
+    max-width: calc(100vw - 24px);
+    text-align: center;
 }
 
 /* Drop Overlay */
@@ -471,6 +475,7 @@ html, body {
     gap: 6px;
     max-height: 220px;
     overflow-y: auto;
+    overflow-x: hidden;
     padding-right: 2px;
 }
 .theme-row {
@@ -506,7 +511,7 @@ html, body {
 }
 .theme-sliders {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     gap: 6px;
     font-size: 0.68rem;
     color: var(--text-muted);
@@ -515,8 +520,10 @@ html, body {
     display: flex;
     align-items: center;
     gap: 4px;
+    min-width: 0;
+    overflow: hidden;
 }
-.theme-slider-item input[type="range"] { flex: 1; min-width: 44px; accent-color: var(--accent); }
+.theme-slider-item input[type="range"] { flex: 1; min-width: 0; width: 100%; accent-color: var(--accent); }
 
 /* Sheet chips & Batch modal */
 .sheet-chips, .theme-checks-grid {
@@ -719,7 +726,7 @@ html, body {
         width: calc(100% - 16px);
         left: 8px;
         top: 8px;
-        max-height: 46dvh;
+        max-height: 58dvh;
     }
     .gcp-drawer {
         left: 8px;
@@ -732,11 +739,28 @@ html, body {
         right: 8px;
         width: calc(100% - 16px);
     }
-    .tool-btn { padding: 9px 7px; font-size: 0.72rem; }
-    .theme-sliders { grid-template-columns: 1fr; }
-    .nudge-dpad {
-        grid-template-columns: repeat(3, 46px);
-        grid-template-rows: repeat(3, 46px);
+    .draw-toolbar {
+        width: calc(100% - 12px);
+        max-width: calc(100% - 12px);
+        padding: 4px;
+        gap: 2px;
+        border-radius: 16px;
+        justify-content: space-between;
+        overflow-x: hidden;
     }
-    .nudge-btn { min-width: 46px; min-height: 46px; }
+    .tool-btn {
+        flex: 1 1 0;
+        min-width: 0;
+        padding: 7px 2px;
+        font-size: 0.64rem;
+        line-height: 1.15;
+        text-align: center;
+        border-radius: 12px;
+    }
+    .theme-sliders { grid-template-columns: minmax(0, 1fr); }
+    .nudge-dpad {
+        grid-template-columns: repeat(3, 44px);
+        grid-template-rows: repeat(3, 44px);
+    }
+    .nudge-btn { min-width: 44px; min-height: 44px; }
 }

@@ -205,7 +205,7 @@ async function main() {
             eraserStrokes: [{ radius: 10, points: [[120, 100], [180, 100]] }]
         });
         assert.match(built.markup, /preserveAspectRatio="none"/);
-        assert.match(built.markup, /stroke-width="1\.20"/); // 0.6 * 2.0
+        assert.match(built.markup, /stroke-width="1\.50"/); // max(0.75, 0.6) * 2.0
         assert.match(built.markup, /id="overlayEraserMask"/);
         assert.match(built.markup, /M 120 100 L 180 100/);
     });
@@ -522,6 +522,36 @@ async function main() {
         assert.match(html, /id="btnGcpRestore"/);
         assert.match(html, /id="btnRestoreSheetAlignTop"/);
         assert.match(appJs, /restoreToSheetAlignWithNudge/);
+    });
+
+    await test('8.11 computeEffectiveSvgStrokeWidth keeps hairline PDF strokes visible and distinct across presets', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const s06 = Georef.computeEffectiveSvgStrokeWidth(0.22, 0.6);
+        const s10 = Georef.computeEffectiveSvgStrokeWidth(0.22, 1.0);
+        const s18 = Georef.computeEffectiveSvgStrokeWidth(0.22, 1.8);
+        const s25 = Georef.computeEffectiveSvgStrokeWidth(0.22, 2.5);
+        assert.equal(s06, 0.45);
+        assert.equal(s10, 0.75);
+        assert.equal(s18, 1.35);
+        assert.equal(s25, 1.88);
+        assert.ok(s06 < s10 && s10 < s18 && s18 < s25);
+
+        const bounds = { xMin: 0, yMin: 0, xMax: 1000, yMax: 700 };
+        const aff = Georef.fitMercatorAffineFromGCPs(Georef.buildSheetFourCornerGCPs('B5989', bounds));
+        const vecData = {
+            width: 1000,
+            height: 700,
+            groups: [{ strokeColor: '#000000', baseWidth: 0.22, dashArray: [], d: 'M 10 10 L 90 90' }],
+            elements: []
+        };
+        const svgRes = Georef.buildVectorSvgMarkup(vecData, aff, { strokeWidthScale: 1.8 });
+        assert.match(svgRes.markup, /stroke-width="1\.35"/);
+
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        assert.match(html, /js\/app\.js\?v=20261231a/);
+        assert.match(html, /styles\.css\?v=20261231a/);
+        assert.match(html, /id="btnClosePanel"/);
     });
 
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);

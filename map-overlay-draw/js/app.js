@@ -123,6 +123,22 @@
 
     const $ = (id) => document.getElementById(id);
 
+    function on(id, eventName, handler) {
+        const el = $(id);
+        if (el) el.addEventListener(eventName, handler);
+        return el;
+    }
+
+    function syncToolButtons(activeMode) {
+        document.querySelectorAll('.tool-btn').forEach(b => {
+            b.classList.toggle('active', b.dataset.mode === activeMode);
+        });
+    }
+
+    function isLeafletControlEvent(e) {
+        return Boolean(e && e.target && e.target.closest && e.target.closest('.leaflet-control'));
+    }
+
     function esc(s) {
         return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
     }
@@ -299,9 +315,9 @@
             const raw = localStorage.getItem(getDraftStorageKey(sheetCode));
             if (!raw) return;
             const cfg = JSON.parse(raw);
-            if (typeof cfg.renderMode === 'string') {
+            if (typeof cfg.renderMode === 'string' && ['auto', 'vector_svg', 'raster'].includes(cfg.renderMode)) {
                 state.renderMode = cfg.renderMode;
-                $('renderModeSelect').value = cfg.renderMode;
+                if ($('renderModeSelect')) $('renderModeSelect').value = cfg.renderMode;
             }
             if (cfg.nudgeOffset && typeof cfg.nudgeOffset === 'object') {
                 const dx = Number(cfg.nudgeOffset.dx);
@@ -418,8 +434,9 @@
             center: [25.2589, 121.4808],
             zoom: 16,
             maxZoom: 21,
-            zoomControl: true
+            zoomControl: false
         });
+        L.control.zoom({ position: 'topright' }).addTo(map);
         state.baseLayers = {
             emap_gray: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP01/default/GoogleMapsCompatible/{z}/{y}/{x}', {
                 attribution: '© 內政部國土測繪中心', maxZoom: 21, maxNativeZoom: 20
@@ -497,6 +514,9 @@
                 const bar = $('draftBar');
                 if (info.mode === 'view') {
                     bar.classList.add('hidden');
+                    if (!state.eraserMode && !state.rectSelectMode) {
+                        syncToolButtons('view');
+                    }
                     return;
                 }
                 bar.classList.remove('hidden');
@@ -545,9 +565,12 @@
         const pref = state.themePrefs[entry.themeId] || { visible: true, opacity: 0.85, strokeWidthScale: 1.0 };
         const paths = entry.svgEl.querySelectorAll('path[data-base-width]');
         paths.forEach(p => {
-            const baseW = parseFloat(p.getAttribute('data-base-width')) || 0.5;
+            const baseW = parseFloat(p.getAttribute('data-base-width')) || 0.75;
             const baseCol = p.getAttribute('data-base-stroke') || '#000000';
-            p.setAttribute('stroke-width', Math.max(0.25, baseW * pref.strokeWidthScale).toFixed(2));
+            const effSw = (typeof Georef.computeEffectiveSvgStrokeWidth === 'function')
+                ? Georef.computeEffectiveSvgStrokeWidth(baseW, pref.strokeWidthScale)
+                : Math.max(0.3, Math.max(0.75, baseW) * pref.strokeWidthScale);
+            p.setAttribute('stroke-width', effSw.toFixed(2));
             p.setAttribute('stroke', state.invertForDarkMap ? '#38bdf8' : baseCol);
         });
         if (entry.overlayLayer && typeof entry.overlayLayer.setOpacity === 'function') {
@@ -702,7 +725,7 @@
         };
 
         container.addEventListener('mousedown', (e) => {
-            if (!state.rectSelectMode || e.button !== 0) return;
+            if (!state.rectSelectMode || e.button !== 0 || isLeafletControlEvent(e)) return;
             e.preventDefault();
             e.stopPropagation();
             startAt(e.clientX, e.clientY);
@@ -718,7 +741,7 @@
         });
 
         container.addEventListener('touchstart', (e) => {
-            if (!state.rectSelectMode) return;
+            if (!state.rectSelectMode || isLeafletControlEvent(e)) return;
             if (e.touches.length >= 2) {
                 if (previewRect) { state.map.removeLayer(previewRect); previewRect = null; }
                 startLL = null;
@@ -972,13 +995,13 @@
         };
 
         container.addEventListener('mousedown', (e) => {
-            if (!state.eraserMode || e.button !== 0) return;
+            if (!state.eraserMode || e.button !== 0 || isLeafletControlEvent(e)) return;
             e.preventDefault();
             e.stopPropagation();
             startAt(e.clientX, e.clientY);
         }, true);
         container.addEventListener('mousemove', (e) => {
-            if (!state.eraserMode || isErasing) return;
+            if (!state.eraserMode || isErasing || isLeafletControlEvent(e)) return;
             updateEraserCursor(e.clientX, e.clientY);
             if (state.eraserDeleteMode === 'element') {
                 const hits = hitElementsAt(e.clientX, e.clientY);
@@ -1004,7 +1027,7 @@
         window.addEventListener('mouseup', finishErase);
 
         container.addEventListener('touchstart', (e) => {
-            if (!state.eraserMode) return;
+            if (!state.eraserMode || isLeafletControlEvent(e)) return;
             if (e.touches.length >= 2) { cancelActive(); return; }
             if (e.touches.length === 1) {
                 e.preventDefault();
@@ -1185,6 +1208,26 @@
         if (toggleBtn) toggleBtn.textContent = state.showAllThemesInPanel ? '只看已載入' : '展開全部 9 主題';
     }
 
+    function syncThemeRowUi(themeId) {
+        const container = $('themeLayerList');
+        if (!container || !themeId) return;
+        const row = container.querySelector(`.theme-row[data-theme-id="${themeId}"]`);
+        if (!row) return;
+        const pref = state.themePrefs[themeId] || { visible: true, opacity: 0.85, strokeWidthScale: 1.0 };
+        const vis = row.querySelector('.js-theme-vis');
+        if (vis) vis.checked = Boolean(pref.visible);
+        const opPct = Math.round(pref.opacity * 100);
+        const op = row.querySelector('.js-theme-op');
+        if (op) op.value = String(opPct);
+        const opVal = row.querySelector('.js-theme-op-val');
+        if (opVal) opVal.textContent = `${opPct}%`;
+        const swValNum = Number(pref.strokeWidthScale.toFixed(1));
+        const sw = row.querySelector('.js-theme-sw');
+        if (sw) sw.value = String(swValNum);
+        const swVal = row.querySelector('.js-theme-sw-val');
+        if (swVal) swVal.textContent = `${swValNum.toFixed(1)}x`;
+    }
+
     function shouldUseVectorSvg(entry) {
         const hasVec = entry && entry.vectorData && entry.vectorData.totalSegments > 0;
         if (state.renderMode === 'vector_svg') return Boolean(hasVec);
@@ -1329,7 +1372,7 @@
         if (combined) state.map.fitBounds(combined, { padding: [36, 36], maxZoom: 19 });
     }
 
-    function alignEntryToSheetCode(entry, sheetCode, fitMap) {
+    async function alignEntryToSheetCode(entry, sheetCode, fitMap) {
         const code = String(sheetCode || '').trim().toUpperCase();
         const bounds = Georef.getTaipowerSheetBounds(code);
         if (!bounds) { showToast('無效的台電 5 碼圖號（例：B5989）'); return false; }
@@ -1342,7 +1385,7 @@
         if (!aff.ok) { showToast(aff.error); return false; }
         entry.baseAffine = aff;
         entry.activeAffine = Georef.offsetMercatorAffine(aff, state.nudgeOffset.dx, state.nudgeOffset.dy);
-        renderLayerEntry(entry, fitMap);
+        await renderLayerEntry(entry, fitMap);
         return true;
     }
 
@@ -1426,7 +1469,7 @@
         $('subStatusText').textContent = `${entry.pdfName} · ${vecInfo} · ${detected.detected ? '已偵測 8×5 內框' : '未偵測到 8×5 內框'}`;
 
         renderSheetGridOverlay(inferredSheet);
-        alignEntryToSheetCode(entry, inferredSheet, true);
+        await alignEntryToSheetCode(entry, inferredSheet, true);
         renderThemeLayerList();
         syncActiveQuickControls();
         syncEraserControlsUi();
@@ -1725,6 +1768,7 @@
             }
             hasCfg = true;
         } else {
+            state.themePrefs[activeTid].visible = (cfg.visible !== false);
             if (typeof cfg.opacity === 'number') {
                 state.themePrefs[activeTid].opacity = Math.max(0, Math.min(1, cfg.opacity));
                 hasCfg = true;
@@ -1734,9 +1778,9 @@
                 hasCfg = true;
             }
         }
-        if (typeof cfg.renderMode === 'string') {
+        if (typeof cfg.renderMode === 'string' && ['auto', 'vector_svg', 'raster'].includes(cfg.renderMode)) {
             state.renderMode = cfg.renderMode;
-            $('renderModeSelect').value = cfg.renderMode;
+            if ($('renderModeSelect')) $('renderModeSelect').value = cfg.renderMode;
             hasCfg = true;
         }
         if (typeof cfg.transparentWhite === 'boolean') {
@@ -1883,24 +1927,25 @@
             $('btnThemeToggle').textContent = next === 'dark' ? '☀️' : '🌙';
         });
 
-        $('btnTogglePanel').addEventListener('click', () => $('overlayPanel').classList.toggle('hidden'));
-        $('btnToggleAllThemes').addEventListener('click', () => {
+        on('btnTogglePanel', 'click', () => $('overlayPanel').classList.toggle('hidden'));
+        on('btnClosePanel', 'click', () => $('overlayPanel').classList.add('hidden'));
+        on('btnToggleAllThemes', 'click', () => {
             state.showAllThemesInPanel = !state.showAllThemesInPanel;
             renderThemeLayerList();
         });
 
         // Active theme quick controls
-        $('chkPdfVisible').addEventListener('change', (e) => {
+        on('chkPdfVisible', 'change', (e) => {
             const tid = getActiveThemeId();
             state.themePrefs[tid].visible = e.target.checked;
             for (const entry of getEntriesForTheme(tid)) {
                 if (!refreshEntrySvgStyles(entry)) renderLayerEntry(entry, false);
             }
-            renderThemeLayerList();
+            syncThemeRowUi(tid);
             saveDraftConfig();
         });
 
-        $('rngOpacity').addEventListener('input', (e) => {
+        on('rngOpacity', 'input', (e) => {
             const tid = getActiveThemeId();
             const val = Number(e.target.value);
             state.themePrefs[tid].opacity = val / 100;
@@ -1910,7 +1955,7 @@
                     entry.overlayLayer.setOpacity(state.themePrefs[tid].opacity);
                 }
             }
-            renderThemeLayerList();
+            syncThemeRowUi(tid);
             saveDraftConfig();
         });
 
@@ -1923,7 +1968,7 @@
             for (const entry of getEntriesForTheme(tid)) {
                 if (!refreshEntrySvgStyles(entry)) renderLayerEntry(entry, false);
             }
-            renderThemeLayerList();
+            syncThemeRowUi(tid);
             saveDraftConfig();
         };
 
@@ -1994,7 +2039,13 @@
             renderSheetGridOverlay(state.sheetCode);
         });
 
-        $('btnApplySheet').addEventListener('click', () => alignToSheetCode($('sheetCodeInput').value, true));
+        on('btnApplySheet', 'click', () => alignToSheetCode($('sheetCodeInput').value, true));
+        on('sheetCodeInput', 'keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                alignToSheetCode($('sheetCodeInput').value, true);
+            }
+        });
         document.querySelectorAll('.js-nudge-step').forEach(btn => {
             btn.addEventListener('click', () => {
                 state.nudgeStepMeters = Number(btn.dataset.step) || 1;
@@ -2002,7 +2053,7 @@
                 saveDraftConfig();
             });
         });
-        $('btnNudgeReset').addEventListener('click', () => {
+        on('btnNudgeReset', 'click', () => {
             setNudgeOffset(0, 0, true);
             showToast('微調偏移量已歸零');
         });
@@ -2014,6 +2065,7 @@
             let holdDelayTimer = null;
             let holdInterval = null;
             let holding = false;
+            let pointerHandled = false;
 
             const stopHold = () => {
                 if (!holding) return;
@@ -2028,6 +2080,7 @@
             btn.addEventListener('pointerdown', (e) => {
                 if (e.button !== undefined && e.button !== 0) return;
                 e.preventDefault();
+                pointerHandled = true;
                 stopHold();
                 holding = true;
                 nudgeBy(dirX * state.nudgeStepMeters, dirY * state.nudgeStepMeters, false);
@@ -2041,6 +2094,13 @@
             btn.addEventListener('pointercancel', stopHold);
             btn.addEventListener('pointerleave', stopHold);
             btn.addEventListener('blur', stopHold);
+            btn.addEventListener('click', () => {
+                if (pointerHandled) {
+                    pointerHandled = false;
+                    return;
+                }
+                nudgeBy(dirX * state.nudgeStepMeters, dirY * state.nudgeStepMeters, true);
+            });
             btn.addEventListener('keydown', (e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                     e.preventDefault();
@@ -2077,15 +2137,18 @@
             state.drawCtrl.setMode('view');
             setRectSelectMode(true);
         });
-        $('btnOpenBatchModal').addEventListener('click', openBatchModal);
-        $('btnCloseBatchModal').addEventListener('click', () => $('batchModal').classList.add('hidden'));
-        $('btnClearRectSheets').addEventListener('click', () => {
+        on('btnOpenBatchModal', 'click', openBatchModal);
+        on('btnCloseBatchModal', 'click', () => $('batchModal').classList.add('hidden'));
+        on('batchModal', 'click', (e) => {
+            if (e.target === $('batchModal')) $('batchModal').classList.add('hidden');
+        });
+        on('btnClearRectSheets', 'click', () => {
             state.selectedSheets = [];
             renderSelectedSheetHighlights();
             renderBatchModal();
             saveDraftConfig();
         });
-        $('btnBatchAddSheet').addEventListener('click', () => {
+        on('btnBatchAddSheet', 'click', () => {
             const sc = $('batchAddSheetInput').value.trim().toUpperCase();
             if (!Georef.getTaipowerSheetBounds(sc)) {
                 showToast('請輸入有效的台電 5 碼圖號（例：B5990）');
@@ -2099,6 +2162,12 @@
             renderSelectedSheetHighlights();
             renderBatchModal();
             saveDraftConfig();
+        });
+        on('batchAddSheetInput', 'keydown', (e) => {
+            if (e.key === 'Enter') {
+                e.preventDefault();
+                if ($('btnBatchAddSheet')) $('btnBatchAddSheet').click();
+            }
         });
         $('btnThemesSelectAll').addEventListener('click', () => {
             state.batchThemeIds = Catalog.getAllThemes().map(t => t.id);
@@ -2206,6 +2275,8 @@
             }
             entry.baseAffine = aff;
             entry.activeAffine = Georef.offsetMercatorAffine(aff, 0, 0);
+            state.nudgeOffset = { dx: 0, dy: 0 };
+            updateNudgeUi();
             renderLayerEntry(entry, false);
             redrawGcpCanvasAndPins();
             updateGcpRestoreButtons();
@@ -2261,17 +2332,22 @@
         document.querySelectorAll('.tool-btn').forEach(btn => {
             btn.addEventListener('click', () => {
                 const mode = btn.dataset.mode;
-                document.querySelectorAll('.tool-btn').forEach(b => b.classList.toggle('active', b === btn));
                 if (mode === 'eraser') {
-                    if (state.layerEntries.size === 0) { showToast('請先載入圖資 PDF 再使用橡皮擦'); return; }
+                    if (state.layerEntries.size === 0) {
+                        showToast('請先載入圖資 PDF 再使用橡皮擦');
+                        return;
+                    }
+                    syncToolButtons('eraser');
                     state.drawCtrl.setMode('view');
                     setRectSelectMode(false);
                     setEraserMode(true);
                 } else if (mode === 'select_rect') {
+                    syncToolButtons('select_rect');
                     state.drawCtrl.setMode('view');
                     setEraserMode(false);
                     setRectSelectMode(true);
                 } else {
+                    syncToolButtons(mode);
                     setEraserMode(false);
                     setRectSelectMode(false);
                     state.drawCtrl.setMode(mode);
@@ -2332,9 +2408,12 @@
         $('btnClearFeatures').addEventListener('click', () => { state.drawCtrl.clearAll(); showToast('已清空所有繪圖圖徵'); });
 
         // Private Loader Modal
-        $('btnOpenPrivate').addEventListener('click', () => $('privateModal').classList.remove('hidden'));
-        $('btnClosePrivate').addEventListener('click', () => $('privateModal').classList.add('hidden'));
-        $('privateFileInput').addEventListener('change', async (e) => {
+        on('btnOpenPrivate', 'click', () => $('privateModal').classList.remove('hidden'));
+        on('btnClosePrivate', 'click', () => $('privateModal').classList.add('hidden'));
+        on('privateModal', 'click', (e) => {
+            if (e.target === $('privateModal')) $('privateModal').classList.add('hidden');
+        });
+        on('privateFileInput', 'change', async (e) => {
             const msgs = await importMultipleFiles(e.target.files);
             $('privateFileStatus').textContent = msgs.join('；');
             $('privateModal').classList.add('hidden');
@@ -2342,7 +2421,7 @@
             e.target.value = '';
         });
 
-        $('btnLoadPrivateUrl').addEventListener('click', async () => {
+        on('btnLoadPrivateUrl', 'click', async () => {
             const url = $('privateUrlInput').value.trim();
             const authType = $('privateAuthType').value;
             const token = $('privateTokenInput').value;
@@ -2368,14 +2447,43 @@
                 $('privateModal').classList.add('hidden');
             } catch (err) { $('privateUrlStatus').textContent = `❌ ${err.message || err}`; }
         });
-        $('btnClearToken').addEventListener('click', () => {
+        on('btnClearToken', 'click', () => {
             Loader.clearSessionToken(); $('privateTokenInput').value = ''; showToast('已清除記憶體權杖');
+        });
+
+        // Escape closes modals or exits eraser / rect-select mode back to view
+        window.addEventListener('keydown', (e) => {
+            if (e.key !== 'Escape') return;
+            const bm = $('batchModal');
+            const pm = $('privateModal');
+            if (bm && !bm.classList.contains('hidden')) {
+                bm.classList.add('hidden');
+                return;
+            }
+            if (pm && !pm.classList.contains('hidden')) {
+                pm.classList.add('hidden');
+                return;
+            }
+            if (state.eraserMode) {
+                setEraserMode(false);
+                if (state.drawCtrl) state.drawCtrl.setMode('view');
+                syncToolButtons('view');
+                return;
+            }
+            if (state.rectSelectMode) {
+                setRectSelectMode(false);
+                if (state.drawCtrl) state.drawCtrl.setMode('view');
+                syncToolButtons('view');
+            }
         });
     }
 
     async function init() {
         const theme = document.documentElement.getAttribute('data-theme') || 'dark';
-        $('btnThemeToggle').textContent = theme === 'dark' ? '☀️' : '🌙';
+        if ($('btnThemeToggle')) $('btnThemeToggle').textContent = theme === 'dark' ? '☀️' : '🌙';
+        if (window.innerWidth <= 640 && $('overlayPanel')) {
+            $('overlayPanel').classList.add('hidden');
+        }
         initMap();
         bindEvents();
         renderThemeLayerList();

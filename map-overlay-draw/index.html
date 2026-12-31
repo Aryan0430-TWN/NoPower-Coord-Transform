@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css">
+    <link rel="stylesheet" href="styles.css?v=20261231a">
 </head>
 
 <body>
@@ -58,10 +58,13 @@
                 <div class="panel-section">
                     <div class="panel-head-row">
                         <strong>多圖層控制（9 大主題）</strong>
-                        <label class="switch-label">
-                            <input type="checkbox" id="chkPdfVisible" checked>
-                            <span>顯示</span>
-                        </label>
+                        <div class="row-actions">
+                            <label class="switch-label">
+                                <input type="checkbox" id="chkPdfVisible" checked>
+                                <span>顯示</span>
+                            </label>
+                            <button type="button" id="btnClosePanel" class="mini-btn" title="收起控制面板" aria-label="收起控制面板">✕</button>
+                        </div>
                     </div>
                     <div class="slider-row">
                         <span>透明度</span>
@@ -421,20 +424,20 @@
     </script>
     <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.min.js" onerror="window.__proj4FallbackGuard()"></script>
     <script>window.__proj4FallbackGuard();</script>
-    <script src="../core.js"></script>
+    <script src="../core.js?v=20261231a"></script>
 
     <!-- Leaflet & PDF.js -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 
     <!-- Prototype UMD Modules -->
-    <script src="js/georef-affine.js"></script>
-    <script src="js/layer-catalog.js"></script>
-    <script src="js/eraser-manager.js"></script>
-    <script src="js/bookmarklet-builder.js"></script>
-    <script src="js/draw-manager.js"></script>
-    <script src="js/private-loader.js"></script>
-    <script src="js/app.js"></script>
+    <script src="js/georef-affine.js?v=20261231a"></script>
+    <script src="js/layer-catalog.js?v=20261231a"></script>
+    <script src="js/eraser-manager.js?v=20261231a"></script>
+    <script src="js/bookmarklet-builder.js?v=20261231a"></script>
+    <script src="js/draw-manager.js?v=20261231a"></script>
+    <script src="js/private-loader.js?v=20261231a"></script>
+    <script src="js/app.js?v=20261231a"></script>
 </body>
 
 </html>

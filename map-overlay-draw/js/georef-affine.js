@@ -990,6 +990,12 @@
         return parts.map(arr => arr.join(' '));
     }
 
+    function computeEffectiveSvgStrokeWidth(baseWidth, strokeScale) {
+        const bw = Math.max(0.75, Number(baseWidth) || 0.75);
+        const sc = Number.isFinite(strokeScale) ? Math.max(0.2, Math.min(5, strokeScale)) : 1.0;
+        return Number(Math.max(0.3, bw * sc).toFixed(2));
+    }
+
     function buildVectorSvgMarkup(vectorData, affineResult, options) {
         const opts = options || {};
         const idPrefix = typeof opts.idPrefix === 'string' ? opts.idPrefix : '';
@@ -1022,7 +1028,7 @@
         const rebuiltDs = rebuildGroupedPathsD(vectorData, opts.deletedElementIds);
         const pathsMarkup = (vectorData.groups || []).map((g, idx) => {
             const color = invert ? '#38bdf8' : (opts.overrideColor || g.strokeColor);
-            const sw = Math.max(0.25, g.baseWidth * strokeScale).toFixed(2);
+            const sw = computeEffectiveSvgStrokeWidth(g.baseWidth, strokeScale).toFixed(2);
             const dash = g.dashArray && g.dashArray.length > 0
                 ? ` stroke-dasharray="${g.dashArray.join(' ')}"`
                 : '';
@@ -1044,7 +1050,11 @@
         const res = buildVectorSvgMarkup(vectorData, affineResult, options);
         const parser = new DOMParser();
         const doc = parser.parseFromString(res.markup, 'image/svg+xml');
-        return { svgEl: doc.documentElement, wgs84Bounds: res.wgs84Bounds, outW: res.outW, outH: res.outH, transform: res.transform };
+        const rawSvg = doc.documentElement;
+        const svgEl = (typeof document !== 'undefined' && typeof document.importNode === 'function')
+            ? document.importNode(rawSvg, true)
+            : rawSvg;
+        return { svgEl, wgs84Bounds: res.wgs84Bounds, outW: res.outW, outH: res.outH, transform: res.transform };
     }
 
     /**
@@ -1190,6 +1200,7 @@
         computeMercatorOverlayTransform,
         buildVectorSvgMarkup,
         buildVectorSvgElement,
+        computeEffectiveSvgStrokeWidth,
         warpCanvasToLeafletOverlay
     };
 }));
