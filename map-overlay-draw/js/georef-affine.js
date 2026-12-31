@@ -94,6 +94,47 @@
         return { lat, lng };
     }
 
+    function tmForward(latDeg, lngDeg, a, e2) {
+        const phi = latDeg * Math.PI / 180;
+        const lam = lngDeg * Math.PI / 180;
+        const ep2 = e2 / (1 - e2);
+        const sP = Math.sin(phi), cP = Math.cos(phi), tP = Math.tan(phi);
+        const N = a / Math.sqrt(1 - e2 * sP * sP);
+        const T = tP * tP;
+        const C = ep2 * cP * cP;
+        const A = (lam - LON0) * cP;
+        const M = a * (
+            (1 - e2 / 4 - 3 * e2 * e2 / 64 - 5 * Math.pow(e2, 3) / 256) * phi
+            - (3 * e2 / 8 + 3 * e2 * e2 / 32 + 45 * Math.pow(e2, 3) / 1024) * Math.sin(2 * phi)
+            + (15 * e2 * e2 / 256 + 45 * Math.pow(e2, 3) / 1024) * Math.sin(4 * phi)
+            - (35 * Math.pow(e2, 3) / 3072) * Math.sin(6 * phi)
+        );
+        const x = X0 + K0 * N * (
+            A + (1 - T + C) * Math.pow(A, 3) / 6
+            + (5 - 18 * T + T * T + 72 * C - 58 * ep2) * Math.pow(A, 5) / 120
+        );
+        const y = K0 * (
+            M + N * tP * (
+                A * A / 2
+                + (5 - T + 9 * C + 4 * C * C) * Math.pow(A, 4) / 24
+                + (61 - 58 * T + T * T + 600 * C - 330 * ep2) * Math.pow(A, 6) / 720
+            )
+        );
+        return { x, y };
+    }
+
+    function wgs84ToTwd67(lat, lng) {
+        const [Xw, Yw, Zw] = geodeticToEcef(lat, lng, A_GRS80, E2_GRS80);
+        const dx = -TWD67_SHIFT.dx, dy = -TWD67_SHIFT.dy, dz = -TWD67_SHIFT.dz;
+        const rx = -TWD67_SHIFT.rx, ry = -TWD67_SHIFT.ry, rz = -TWD67_SHIFT.rz;
+        const s = 1 - TWD67_SHIFT.ds;
+        const X = dx + s * (Xw - rz * Yw + ry * Zw);
+        const Y = dy + s * (rz * Xw + Yw - rx * Zw);
+        const Z = dz + s * (-ry * Xw + rx * Yw + Zw);
+        const [lat67, lng67] = ecefToGeodetic(X, Y, Z, A_TWD67, E2_TWD67);
+        return tmForward(lat67, lng67, A_TWD67, E2_TWD67);
+    }
+
     function wgs84ToMercator(lat, lng) {
         const clamped = Math.max(-85.05112878, Math.min(85.05112878, lat));
         const mx = R_MERC * (lng * Math.PI / 180);
@@ -108,7 +149,7 @@
     }
 
     function parseSheetCodeFromFilename(name) {
-        const m = String(name || '').toUpperCase().match(/\b([A-HJ-W]\d{4})(?:[_.-]|\b)/);
+        const m = String(name || '').toUpperCase().match(/(?:^|[^A-Z0-9])([A-HJ-W]\d{4})(?:$|[^A-Z0-9])/);
         if (!m) return null;
         return TAIPOWER_ZONES[m[1].charAt(0)] ? m[1] : null;
     }
@@ -144,6 +185,54 @@
             heightMeters: SHEET_HEIGHT_M,
             twd67Bounds: { minX, minY, maxX, maxY },
             corners
+        };
+    }
+
+    function findTaipowerSheetsInWgs84Bounds(south, west, north, east, maxSheets) {
+        const limit = Number.isFinite(maxSheets) ? Math.max(1, Math.floor(maxSheets)) : 200;
+        const s = Math.min(Number(south), Number(north));
+        const n = Math.max(Number(south), Number(north));
+        const w = Math.min(Number(west), Number(east));
+        const e = Math.max(Number(west), Number(east));
+        const corners = [
+            wgs84ToTwd67(s, w),
+            wgs84ToTwd67(s, e),
+            wgs84ToTwd67(n, w),
+            wgs84ToTwd67(n, e)
+        ];
+        const minX = Math.min(...corners.map(c => c.x));
+        const maxX = Math.max(...corners.map(c => c.x));
+        const minY = Math.min(...corners.map(c => c.y));
+        const maxY = Math.max(...corners.map(c => c.y));
+
+        const codes = [];
+        let totalCount = 0;
+        for (const [zone, [oX, oY]] of Object.entries(TAIPOWER_ZONES)) {
+            if (maxX < oX || minX >= oX + 100 * SHEET_WIDTH_M || maxY < oY || minY >= oY + 100 * SHEET_HEIGHT_M) {
+                continue;
+            }
+            const pp0 = Math.max(0, Math.floor((minX - oX) / SHEET_WIDTH_M));
+            const pp1 = Math.min(99, Math.floor((maxX - oX - 1e-6) / SHEET_WIDTH_M));
+            const qq0 = Math.max(0, Math.floor((minY - oY) / SHEET_HEIGHT_M));
+            const qq1 = Math.min(99, Math.floor((maxY - oY - 1e-6) / SHEET_HEIGHT_M));
+            for (let pp = pp0; pp <= pp1; pp++) {
+                for (let qq = qq0; qq <= qq1; qq++) {
+                    totalCount++;
+                    if (codes.length < limit) {
+                        codes.push(`${zone}${String(pp).padStart(2, '0')}${String(qq).padStart(2, '0')}`);
+                    }
+                }
+            }
+        }
+        codes.sort();
+        const sheets = codes.map(code => ({
+            sheetCode: code,
+            bounds: getTaipowerSheetBounds(code)
+        }));
+        return {
+            sheets,
+            totalCount,
+            truncated: totalCount > sheets.length
         };
     }
 
@@ -476,7 +565,7 @@
         const w = viewport ? viewport.width : 1000;
         const h = viewport ? viewport.height : 700;
         if (!opList || !pdfjsLib || !pdfjsLib.OPS || !viewport) {
-            return { groups: [], straightSegments: [], totalPaths: 0, totalSegments: 0, hasImages: false, hasText: false, width: w, height: h };
+            return { groups: [], elements: [], straightSegments: [], totalPaths: 0, totalSegments: 0, hasImages: false, hasText: false, width: w, height: h };
         }
         const OPS = pdfjsLib.OPS;
         const vt = viewport.transform;
@@ -488,6 +577,7 @@
             dashArray: []
         };
         const groupMap = new Map();
+        const elements = [];
         const straightSegments = [];
         let totalPaths = 0;
         let totalSegments = 0;
@@ -495,9 +585,32 @@
         let hasText = false;
         let pendingPathD = [];
         let pendingSegCount = 0;
+        let pendingPolylines = [];
+        let currentPoly = null;
+        let pendingBbox = null;
 
         const fmt = (n) => Number(n).toFixed(2);
         const effScale = (m) => (Math.hypot(m[0], m[1]) + Math.hypot(m[2], m[3])) / 2;
+        const expandBbox = (x, y) => {
+            if (!pendingBbox) pendingBbox = [x, y, x, y];
+            else {
+                if (x < pendingBbox[0]) pendingBbox[0] = x;
+                if (y < pendingBbox[1]) pendingBbox[1] = y;
+                if (x > pendingBbox[2]) pendingBbox[2] = x;
+                if (y > pendingBbox[3]) pendingBbox[3] = y;
+            }
+        };
+        const addPolyPt = (x, y, startNew) => {
+            const rx = Number(x.toFixed(1));
+            const ry = Number(y.toFixed(1));
+            expandBbox(rx, ry);
+            if (startNew || !currentPoly) {
+                currentPoly = [[rx, ry]];
+                pendingPolylines.push(currentPoly);
+            } else {
+                currentPoly.push([rx, ry]);
+            }
+        };
 
         const flushStroke = () => {
             if (pendingPathD.length === 0) return;
@@ -511,16 +624,35 @@
             const key = `${state.strokeColor}|${baseWidth}|${dashKey}`;
             let grp = groupMap.get(key);
             if (!grp) {
-                grp = { strokeColor: state.strokeColor, baseWidth, dashArray: dashScaled, dParts: [], pathCount: 0, segmentCount: 0 };
+                grp = {
+                    groupIdx: groupMap.size,
+                    strokeColor: state.strokeColor,
+                    baseWidth,
+                    dashArray: dashScaled,
+                    dParts: [],
+                    pathCount: 0,
+                    segmentCount: 0
+                };
                 groupMap.set(key, grp);
             }
-            grp.dParts.push(pendingPathD.join(' '));
+            const pathD = pendingPathD.join(' ');
+            grp.dParts.push(pathD);
             grp.pathCount++;
             grp.segmentCount += pendingSegCount;
+            elements.push({
+                id: totalPaths,
+                groupIdx: grp.groupIdx,
+                d: pathD,
+                bbox: pendingBbox || [0, 0, 0, 0],
+                polylines: pendingPolylines
+            });
             totalPaths++;
             totalSegments += pendingSegCount;
             pendingPathD = [];
             pendingSegCount = 0;
+            pendingPolylines = [];
+            currentPoly = null;
+            pendingBbox = null;
         };
 
         for (let i = 0; i < opList.fnArray.length; i++) {
@@ -557,10 +689,12 @@
                         last = toView(coords[ci++], coords[ci++]);
                         start = last;
                         pendingPathD.push(`M ${fmt(last[0])} ${fmt(last[1])}`);
+                        addPolyPt(last[0], last[1], true);
                     } else if (sub === OPS.lineTo) {
                         const nxt = toView(coords[ci++], coords[ci++]);
                         pendingPathD.push(`L ${fmt(nxt[0])} ${fmt(nxt[1])}`);
                         pendingSegCount++;
+                        addPolyPt(nxt[0], nxt[1], false);
                         if (Math.hypot(nxt[0] - last[0], nxt[1] - last[1]) > 50) {
                             straightSegments.push({ x1: last[0], y1: last[1], x2: nxt[0], y2: nxt[1] });
                         }
@@ -571,34 +705,49 @@
                         const p3 = toView(coords[ci++], coords[ci++]);
                         pendingPathD.push(`C ${fmt(c1[0])} ${fmt(c1[1])} ${fmt(c2[0])} ${fmt(c2[1])} ${fmt(p3[0])} ${fmt(p3[1])}`);
                         pendingSegCount++;
+                        addPolyPt(c1[0], c1[1], false);
+                        addPolyPt(c2[0], c2[1], false);
+                        addPolyPt(p3[0], p3[1], false);
                         last = p3;
                     } else if (sub === OPS.curveTo2) {
                         const c2 = toView(coords[ci++], coords[ci++]);
                         const p3 = toView(coords[ci++], coords[ci++]);
                         pendingPathD.push(`C ${fmt(last[0])} ${fmt(last[1])} ${fmt(c2[0])} ${fmt(c2[1])} ${fmt(p3[0])} ${fmt(p3[1])}`);
                         pendingSegCount++;
+                        addPolyPt(c2[0], c2[1], false);
+                        addPolyPt(p3[0], p3[1], false);
                         last = p3;
                     } else if (sub === OPS.curveTo3) {
                         const c1 = toView(coords[ci++], coords[ci++]);
                         const p3 = toView(coords[ci++], coords[ci++]);
                         pendingPathD.push(`C ${fmt(c1[0])} ${fmt(c1[1])} ${fmt(p3[0])} ${fmt(p3[1])} ${fmt(p3[0])} ${fmt(p3[1])}`);
                         pendingSegCount++;
+                        addPolyPt(c1[0], c1[1], false);
+                        addPolyPt(p3[0], p3[1], false);
                         last = p3;
                     } else if (sub === OPS.rectangle) {
                         const rx = coords[ci++], ry = coords[ci++], rw = coords[ci++], rh = coords[ci++];
                         const p0 = toView(rx, ry), p1 = toView(rx + rw, ry), p2 = toView(rx + rw, ry + rh), p3 = toView(rx, ry + rh);
                         pendingPathD.push(`M ${fmt(p0[0])} ${fmt(p0[1])} L ${fmt(p1[0])} ${fmt(p1[1])} L ${fmt(p2[0])} ${fmt(p2[1])} L ${fmt(p3[0])} ${fmt(p3[1])} Z`);
                         pendingSegCount += 4;
+                        addPolyPt(p0[0], p0[1], true);
+                        addPolyPt(p1[0], p1[1], false);
+                        addPolyPt(p2[0], p2[1], false);
+                        addPolyPt(p3[0], p3[1], false);
+                        addPolyPt(p0[0], p0[1], false);
+                        currentPoly = null;
                         straightSegments.push({ x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1] });
                         straightSegments.push({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1] });
                         straightSegments.push({ x1: p2[0], y1: p2[1], x2: p3[0], y2: p3[1] });
                         straightSegments.push({ x1: p3[0], y1: p3[1], x2: p0[0], y2: p0[1] });
                     } else if (sub === OPS.closePath) {
                         pendingPathD.push('Z');
+                        addPolyPt(start[0], start[1], false);
                         if (Math.hypot(last[0] - start[0], last[1] - start[1]) > 50) {
                             straightSegments.push({ x1: last[0], y1: last[1], x2: start[0], y2: start[1] });
                         }
                         last = start;
+                        currentPoly = null;
                     }
                 }
             } else if (fn === OPS.stroke || fn === OPS.closeStroke || fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
@@ -606,10 +755,14 @@
             } else if (fn === OPS.endPath || fn === OPS.fill || fn === OPS.eoFill) {
                 pendingPathD = [];
                 pendingSegCount = 0;
+                pendingPolylines = [];
+                currentPoly = null;
+                pendingBbox = null;
             }
         }
 
         const groups = Array.from(groupMap.values()).map(g => ({
+            groupIdx: g.groupIdx,
             strokeColor: g.strokeColor,
             baseWidth: g.baseWidth,
             dashArray: g.dashArray,
@@ -618,7 +771,7 @@
             segmentCount: g.segmentCount
         }));
 
-        return { groups, straightSegments, totalPaths, totalSegments, hasImages, hasText, width: w, height: h };
+        return { groups, elements, straightSegments, totalPaths, totalSegments, hasImages, hasText, width: w, height: h };
     }
 
     function computeMercatorOverlayTransform(srcWidth, srcHeight, affineResult, cropBounds, maxOutputDim) {
@@ -676,8 +829,96 @@
         return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ');
     }
 
+    function pointToSegmentDistSq(px, py, x1, y1, x2, y2) {
+        const dx = x2 - x1;
+        const dy = y2 - y1;
+        const lenSq = dx * dx + dy * dy;
+        if (lenSq <= 1e-9) {
+            const ox = px - x1, oy = py - y1;
+            return ox * ox + oy * oy;
+        }
+        let t = ((px - x1) * dx + (py - y1) * dy) / lenSq;
+        if (t < 0) t = 0;
+        else if (t > 1) t = 1;
+        const projX = x1 + t * dx;
+        const projY = y1 + t * dy;
+        const ox = px - projX, oy = py - projY;
+        return ox * ox + oy * oy;
+    }
+
+    function hitTestVectorElements(vectorData, px, py, tolerancePx, excludedIdsSet) {
+        const elements = vectorData && Array.isArray(vectorData.elements) ? vectorData.elements : [];
+        const tol = Math.max(1, Number(tolerancePx) || 6);
+        const tolSq = tol * tol;
+        let bestEl = null;
+        let bestDistSq = tolSq;
+        const allHitIds = [];
+        const excl = excludedIdsSet instanceof Set
+            ? excludedIdsSet
+            : (Array.isArray(excludedIdsSet) ? new Set(excludedIdsSet) : null);
+
+        for (let i = 0; i < elements.length; i++) {
+            const el = elements[i];
+            if (excl && excl.has(el.id)) continue;
+            const bb = el.bbox;
+            if (bb && (px < bb[0] - tol || px > bb[2] + tol || py < bb[1] - tol || py > bb[3] + tol)) {
+                continue;
+            }
+            let minDSq = Infinity;
+            const polys = Array.isArray(el.polylines) ? el.polylines : [];
+            for (let p = 0; p < polys.length; p++) {
+                const pts = polys[p];
+                if (!pts || pts.length === 0) continue;
+                if (pts.length === 1) {
+                    const ox = px - pts[0][0], oy = py - pts[0][1];
+                    const dSq = ox * ox + oy * oy;
+                    if (dSq < minDSq) minDSq = dSq;
+                } else {
+                    for (let k = 0; k < pts.length - 1; k++) {
+                        const dSq = pointToSegmentDistSq(px, py, pts[k][0], pts[k][1], pts[k + 1][0], pts[k + 1][1]);
+                        if (dSq < minDSq) minDSq = dSq;
+                    }
+                }
+                if (minDSq <= 0.25) break;
+            }
+            if (minDSq <= tolSq) {
+                allHitIds.push(el.id);
+                if (minDSq <= bestDistSq) {
+                    bestDistSq = minDSq;
+                    bestEl = el;
+                }
+            }
+        }
+        return {
+            hit: bestEl,
+            distance: bestEl ? Math.sqrt(bestDistSq) : Infinity,
+            allHitIds
+        };
+    }
+
+    function rebuildGroupedPathsD(vectorData, deletedElementIds) {
+        const groups = vectorData && Array.isArray(vectorData.groups) ? vectorData.groups : [];
+        const deletedSet = deletedElementIds instanceof Set
+            ? deletedElementIds
+            : new Set(Array.isArray(deletedElementIds) ? deletedElementIds : []);
+        if (deletedSet.size === 0 || !vectorData || !Array.isArray(vectorData.elements) || vectorData.elements.length === 0) {
+            return groups.map(g => g.d);
+        }
+        const parts = groups.map(() => []);
+        for (let i = 0; i < vectorData.elements.length; i++) {
+            const el = vectorData.elements[i];
+            if (deletedSet.has(el.id)) continue;
+            if (parts[el.groupIdx]) parts[el.groupIdx].push(el.d);
+        }
+        return parts.map(arr => arr.join(' '));
+    }
+
     function buildVectorSvgMarkup(vectorData, affineResult, options) {
         const opts = options || {};
+        const idPrefix = typeof opts.idPrefix === 'string' ? opts.idPrefix : '';
+        const cropId = `${idPrefix}overlayCropClip`;
+        const maskId = `${idPrefix}overlayEraserMask`;
+        const maskStrokesId = `${idPrefix}eraserMaskStrokes`;
         const strokeScale = Number.isFinite(opts.strokeWidthScale) ? Math.max(0.2, Math.min(5, opts.strokeWidthScale)) : 1.0;
         const invert = Boolean(opts.invertForDarkMap);
         const srcW = vectorData.width || 1000;
@@ -687,7 +928,7 @@
         const { A, B, C, D, E, F } = xform.matrix;
 
         const clipDef = crop
-            ? `<clipPath id="overlayCropClip"><rect x="${crop.xMin.toFixed(2)}" y="${crop.yMin.toFixed(2)}" width="${(crop.xMax - crop.xMin).toFixed(2)}" height="${(crop.yMax - crop.yMin).toFixed(2)}"/></clipPath>`
+            ? `<clipPath id="${escapeAttr(cropId)}"><rect x="${crop.xMin.toFixed(2)}" y="${crop.yMin.toFixed(2)}" width="${(crop.xMax - crop.xMin).toFixed(2)}" height="${(crop.yMax - crop.yMin).toFixed(2)}"/></clipPath>`
             : '';
 
         const eraserPaths = (opts.eraserStrokes || []).map(st => {
@@ -697,23 +938,25 @@
             return `<path d="${d}" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
         }).filter(Boolean).join('');
 
-        const maskDef = `<mask id="overlayEraserMask" maskUnits="userSpaceOnUse" x="-1000" y="-1000" width="${srcW + 2000}" height="${srcH + 2000}">` +
+        const maskDef = `<mask id="${escapeAttr(maskId)}" maskUnits="userSpaceOnUse" x="-1000" y="-1000" width="${srcW + 2000}" height="${srcH + 2000}">` +
             `<rect x="-1000" y="-1000" width="${srcW + 2000}" height="${srcH + 2000}" fill="#ffffff"/>` +
-            `<g id="eraserMaskStrokes">${eraserPaths}</g></mask>`;
+            `<g id="${escapeAttr(maskStrokesId)}" class="js-eraser-mask-strokes">${eraserPaths}</g></mask>`;
 
-        const pathsMarkup = (vectorData.groups || []).map(g => {
-            const color = invert ? '#38bdf8' : g.strokeColor;
+        const rebuiltDs = rebuildGroupedPathsD(vectorData, opts.deletedElementIds);
+        const pathsMarkup = (vectorData.groups || []).map((g, idx) => {
+            const color = invert ? '#38bdf8' : (opts.overrideColor || g.strokeColor);
             const sw = Math.max(0.25, g.baseWidth * strokeScale).toFixed(2);
             const dash = g.dashArray && g.dashArray.length > 0
                 ? ` stroke-dasharray="${g.dashArray.join(' ')}"`
                 : '';
-            return `<path data-base-width="${g.baseWidth}" data-base-stroke="${escapeAttr(g.strokeColor)}" d="${g.d}" fill="none" stroke="${escapeAttr(color)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
+            const dStr = rebuiltDs[idx] !== undefined ? rebuiltDs[idx] : g.d;
+            return `<path data-group-idx="${idx}" data-base-width="${g.baseWidth}" data-base-stroke="${escapeAttr(opts.overrideColor || g.strokeColor)}" d="${dStr}" fill="none" stroke="${escapeAttr(color)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
         }).join('');
 
         const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${xform.outW} ${xform.outH}" preserveAspectRatio="none">` +
             `<defs>${clipDef}${maskDef}</defs>` +
             `<g transform="matrix(${A.toFixed(6)} ${B.toFixed(6)} ${C.toFixed(6)} ${D.toFixed(6)} ${E.toFixed(4)} ${F.toFixed(4)})">` +
-            `<g${crop ? ' clip-path="url(#overlayCropClip)"' : ''} mask="url(#overlayEraserMask)">${pathsMarkup}</g>` +
+            `<g${crop ? ` clip-path="url(#${escapeAttr(cropId)})"` : ''} mask="url(#${escapeAttr(maskId)})">${pathsMarkup}</g>` +
             `</g></svg>`;
 
         return { markup, wgs84Bounds: xform.wgs84Bounds, outW: xform.outW, outH: xform.outH, transform: xform };
@@ -848,13 +1091,17 @@
         SHEET_WIDTH_M,
         SHEET_HEIGHT_M,
         twd67ToWgs84,
+        wgs84ToTwd67,
         wgs84ToMercator,
         mercatorToWgs84,
         parseSheetCodeFromFilename,
         getTaipowerSheetBounds,
+        findTaipowerSheetsInWgs84Bounds,
         detectTaipower8x5GridFromLines,
         extractStraightSegmentsFromPdfJsOpList,
         extractVectorPathsFromPdfJsOpList,
+        hitTestVectorElements,
+        rebuildGroupedPathsD,
         fitMercatorAffineFromGCPs,
         invertAffineMatrix,
         pixelToWgs84,

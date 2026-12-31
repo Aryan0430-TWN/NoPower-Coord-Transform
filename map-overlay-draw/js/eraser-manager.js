@@ -129,9 +129,232 @@
         };
     }
 
+    function createMultiLayerEraserHistory(initialData) {
+        // layerKey -> { strokes: [], deletedElements: [] }
+        let layers = new Map();
+        let undoStack = [];
+        let redoStack = [];
+
+        const ensureLayer = (key) => {
+            if (!layers.has(key)) layers.set(key, { strokes: [], deletedElements: [] });
+            return layers.get(key);
+        };
+
+        const snapshotLayers = () => {
+            const snap = {};
+            for (const [k, v] of layers.entries()) {
+                snap[k] = {
+                    strokes: v.strokes.map(cloneStroke),
+                    deletedElements: v.deletedElements.slice()
+                };
+            }
+            return snap;
+        };
+
+        const restoreSnapshot = (snap) => {
+            const affected = new Set(layers.keys());
+            layers = new Map();
+            for (const [k, v] of Object.entries(snap || {})) {
+                affected.add(k);
+                layers.set(k, {
+                    strokes: Array.isArray(v.strokes) ? v.strokes.map(cloneStroke) : [],
+                    deletedElements: Array.isArray(v.deletedElements) ? v.deletedElements.slice() : []
+                });
+            }
+            return Array.from(affected);
+        };
+
+        const applyAction = (action, direction) => {
+            const affected = new Set();
+            if (action.type === 'brush') {
+                if (direction === 'undo') {
+                    for (const e of action.entries) {
+                        const l = ensureLayer(e.layerKey);
+                        l.strokes.pop();
+                        affected.add(e.layerKey);
+                    }
+                } else {
+                    for (const e of action.entries) {
+                        const l = ensureLayer(e.layerKey);
+                        l.strokes.push(cloneStroke(e.stroke));
+                        affected.add(e.layerKey);
+                    }
+                }
+            } else if (action.type === 'element') {
+                if (direction === 'undo') {
+                    for (const e of action.entries) {
+                        const l = ensureLayer(e.layerKey);
+                        const rem = new Set(e.elementIds);
+                        l.deletedElements = l.deletedElements.filter(id => !rem.has(id));
+                        affected.add(e.layerKey);
+                    }
+                } else {
+                    for (const e of action.entries) {
+                        const l = ensureLayer(e.layerKey);
+                        const cur = new Set(l.deletedElements);
+                        for (const id of e.elementIds) {
+                            if (!cur.has(id)) {
+                                cur.add(id);
+                                l.deletedElements.push(id);
+                            }
+                        }
+                        affected.add(e.layerKey);
+                    }
+                }
+            } else if (action.type === 'clear') {
+                const targetSnap = direction === 'undo' ? action.before : action.after;
+                for (const k of restoreSnapshot(targetSnap)) affected.add(k);
+            }
+            return { affectedLayerKeys: Array.from(affected) };
+        };
+
+        const api = {
+            recordBrushBatch(entries) {
+                const valid = (Array.isArray(entries) ? entries : [])
+                    .filter(e => e && e.layerKey && e.stroke && Array.isArray(e.stroke.points) && e.stroke.points.length > 0)
+                    .map(e => ({ layerKey: e.layerKey, stroke: cloneStroke(e.stroke) }));
+                if (valid.length === 0) return { affectedLayerKeys: [] };
+                const action = { type: 'brush', entries: valid };
+                for (const e of valid) ensureLayer(e.layerKey).strokes.push(cloneStroke(e.stroke));
+                undoStack.push(action);
+                redoStack = [];
+                return { affectedLayerKeys: Array.from(new Set(valid.map(e => e.layerKey))) };
+            },
+            recordElementBatch(entries) {
+                const valid = [];
+                for (const e of (Array.isArray(entries) ? entries : [])) {
+                    if (!e || !e.layerKey || !Array.isArray(e.elementIds) || e.elementIds.length === 0) continue;
+                    const l = ensureLayer(e.layerKey);
+                    const cur = new Set(l.deletedElements);
+                    const added = [];
+                    for (const rawId of e.elementIds) {
+                        const id = Number(rawId);
+                        if (Number.isFinite(id) && !cur.has(id)) {
+                            cur.add(id);
+                            added.push(id);
+                        }
+                    }
+                    if (added.length > 0) {
+                        l.deletedElements.push(...added);
+                        valid.push({ layerKey: e.layerKey, elementIds: added });
+                    }
+                }
+                if (valid.length === 0) return { affectedLayerKeys: [] };
+                undoStack.push({ type: 'element', entries: valid });
+                redoStack = [];
+                return { affectedLayerKeys: valid.map(e => e.layerKey) };
+            },
+            clearLayers(layerKeys) {
+                const targets = Array.isArray(layerKeys) && layerKeys.length > 0
+                    ? new Set(layerKeys)
+                    : null;
+                let hasAny = false;
+                for (const [k, v] of layers.entries()) {
+                    if ((!targets || targets.has(k)) && (v.strokes.length > 0 || v.deletedElements.length > 0)) {
+                        hasAny = true;
+                        break;
+                    }
+                }
+                if (!hasAny) return { affectedLayerKeys: [] };
+                const before = snapshotLayers();
+                const affected = [];
+                for (const [k, v] of layers.entries()) {
+                    if (!targets || targets.has(k)) {
+                        v.strokes = [];
+                        v.deletedElements = [];
+                        affected.push(k);
+                    }
+                }
+                const after = snapshotLayers();
+                undoStack.push({ type: 'clear', before, after });
+                redoStack = [];
+                return { affectedLayerKeys: affected };
+            },
+            undo() {
+                if (undoStack.length === 0) return { affectedLayerKeys: [] };
+                const action = undoStack.pop();
+                redoStack.push(action);
+                return applyAction(action, 'undo');
+            },
+            redo() {
+                if (redoStack.length === 0) return { affectedLayerKeys: [] };
+                const action = redoStack.pop();
+                undoStack.push(action);
+                return applyAction(action, 'redo');
+            },
+            canUndo: () => undoStack.length > 0,
+            canRedo: () => redoStack.length > 0,
+            getTotalActionCount() {
+                let total = 0;
+                for (const v of layers.values()) {
+                    total += v.strokes.length + v.deletedElements.length;
+                }
+                return total;
+            },
+            getLayerStrokes(layerKey) {
+                const l = layers.get(layerKey);
+                return l ? l.strokes.map(cloneStroke) : [];
+            },
+            getLayerDeletedElementIds(layerKey) {
+                const l = layers.get(layerKey);
+                return l ? l.deletedElements.slice() : [];
+            },
+            getLayerDeletedSet(layerKey) {
+                const l = layers.get(layerKey);
+                return l ? new Set(l.deletedElements) : new Set();
+            },
+            exportData() {
+                const out = {};
+                for (const [k, v] of layers.entries()) {
+                    if (v.strokes.length > 0 || v.deletedElements.length > 0) {
+                        out[k] = {
+                            strokes: v.strokes.map(cloneStroke),
+                            deletedElements: v.deletedElements.slice()
+                        };
+                    }
+                }
+                return { version: 2, layers: out };
+            },
+            importData(data, fallbackLayerKey) {
+                const affected = new Set(layers.keys());
+                layers = new Map();
+                undoStack = [];
+                redoStack = [];
+                if (Array.isArray(data)) {
+                    // Legacy v1 array of strokes
+                    const fk = fallbackLayerKey || 'default';
+                    const valid = data.filter(s => s && Array.isArray(s.points) && s.points.length > 0).map(cloneStroke);
+                    if (valid.length > 0) {
+                        layers.set(fk, { strokes: valid, deletedElements: [] });
+                        affected.add(fk);
+                    }
+                } else if (data && typeof data === 'object' && data.layers && typeof data.layers === 'object') {
+                    for (const [k, v] of Object.entries(data.layers)) {
+                        if (!v || typeof v !== 'object') continue;
+                        const strokes = Array.isArray(v.strokes)
+                            ? v.strokes.filter(s => s && Array.isArray(s.points) && s.points.length > 0).map(cloneStroke)
+                            : [];
+                        const deletedElements = Array.isArray(v.deletedElements)
+                            ? Array.from(new Set(v.deletedElements.map(Number).filter(Number.isFinite)))
+                            : [];
+                        if (strokes.length > 0 || deletedElements.length > 0) {
+                            layers.set(k, { strokes, deletedElements });
+                            affected.add(k);
+                        }
+                    }
+                }
+                return Array.from(affected);
+            }
+        };
+
+        if (initialData) api.importData(initialData);
+        return api;
+    }
+
     return {
         strokeToSvgPathD,
         screenRadiusPxToPdfRadius,
-        createEraserState
+        createEraserState,
+        createMultiLayerEraserHistory
     };
 }));

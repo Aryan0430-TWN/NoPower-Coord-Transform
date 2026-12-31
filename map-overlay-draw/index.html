@@ -47,12 +47,13 @@
         <!-- Full-Bleed Real Leaflet Map -->
         <main class="map-workspace">
             <div id="leafletMap" class="leaflet-map-el" aria-label="公司圖資疊圖與繪圖地圖"></div>
+            <div id="dropOverlay" class="drop-overlay hidden">放開以匯入多張圖資 PDF（自動辨識圖號與主題）</div>
 
             <!-- Collapsible Overlay Control Card -->
             <aside id="overlayPanel" class="overlay-panel glass-surface" aria-label="PDF 疊圖與圖號對位控制">
                 <div class="panel-section">
                     <div class="panel-head-row">
-                        <strong>圖資 PDF 圖層</strong>
+                        <strong>多圖層控制（9 大主題）</strong>
                         <label class="switch-label">
                             <input type="checkbox" id="chkPdfVisible" checked>
                             <span>顯示</span>
@@ -88,6 +89,27 @@
                         <label class="chk-chip"><input type="checkbox" id="chkCropGrid" checked> 裁切 8×5 內框</label>
                         <label class="chk-chip"><input type="checkbox" id="chkShowGrid" checked> 圖號格線</label>
                     </div>
+                    <div class="panel-head-row" style="margin-top:2px;">
+                        <span class="note-text">主題圖層（可個別調整）</span>
+                        <button type="button" id="btnToggleAllThemes" class="mini-btn">展開全部 9 主題</button>
+                    </div>
+                    <div id="themeLayerList" class="theme-layer-list"></div>
+                </div>
+
+                <div class="panel-section">
+                    <div class="panel-head-row">
+                        <strong>圈選下載與書籤歸檔</strong>
+                    </div>
+                    <div id="selectedSheetsSummary" class="note-text">尚未圈選圖號</div>
+                    <div class="input-row">
+                        <span class="note-text">單次圖號上限</span>
+                        <input type="number" id="panelMaxSheetsInput" class="input-sm mono" min="1" max="200" value="10" style="width:68px;" aria-label="單次下載圖號上限">
+                        <span class="note-text">張（主題不另計）</span>
+                    </div>
+                    <div class="row-actions">
+                        <button type="button" id="btnStartRectSelect" class="mini-btn">🔲 矩形圈選</button>
+                        <button type="button" id="btnOpenBatchModal" class="mini-btn btn-accent">🔖 書籤下載 / 匯入歸檔</button>
+                    </div>
                 </div>
 
                 <div class="panel-section">
@@ -99,7 +121,7 @@
                         <input type="text" id="sheetCodeInput" class="input-sm flex-1 mono" placeholder="例：B5989" maxlength="5">
                         <button type="button" id="btnApplySheet" class="mini-btn btn-accent">套用對位</button>
                     </div>
-                    <div id="alignInfoText" class="note-text">可匯入本機 DGN PDF 自動偵測圖號格線。</div>
+                    <div id="alignInfoText" class="note-text">可拖放多張 DGN PDF 至地圖自動辨識圖號與主題。</div>
                 </div>
 
                 <div class="panel-section">
@@ -176,7 +198,15 @@
             <!-- Floating Non-Destructive Eraser Bar -->
             <div id="eraserBar" class="draft-bar glass-surface hidden" aria-label="橡皮擦工具控制列">
                 <span class="draft-text">🧽 橡皮擦</span>
-                <div class="slider-row" style="min-width:130px;">
+                <select id="eraserScopeSelect" class="input-sm" aria-label="橡皮擦作用範圍">
+                    <option value="visible">僅顯示中圖層</option>
+                    <option value="all">全部圖層</option>
+                </select>
+                <select id="eraserModeSelect" class="input-sm" aria-label="刪除模式">
+                    <option value="brush">局部筆刷遮罩</option>
+                    <option value="element">全元件刪除</option>
+                </select>
+                <div class="slider-row" style="min-width:120px;">
                     <input type="range" id="rngEraserSize" min="6" max="48" value="18" aria-label="橡皮擦筆刷大小">
                     <span id="eraserSizeVal" class="mono">18px</span>
                 </div>
@@ -223,6 +253,7 @@
             <!-- Bottom Mobile-Friendly Drawing Toolbar -->
             <nav class="draw-toolbar glass-surface" aria-label="繪圖工具列">
                 <button type="button" class="tool-btn active" data-mode="view">👆 選取</button>
+                <button type="button" class="tool-btn" data-mode="select_rect">🔲 圈選</button>
                 <button type="button" class="tool-btn" data-mode="point">📍 點</button>
                 <button type="button" class="tool-btn" data-mode="polyline">📏 線/量距</button>
                 <button type="button" class="tool-btn" data-mode="polygon">📐 面/面積</button>
@@ -230,6 +261,80 @@
                 <button type="button" class="tool-btn" data-mode="eraser">🧽 橡皮擦</button>
             </nav>
         </main>
+
+        <!-- Batch Rect Selection, Bookmarklet & Archive Import Modal -->
+        <div id="batchModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="圈選圖號清單與內網書籤下載">
+            <div class="modal-card glass-surface">
+                <div class="panel-head-row" style="margin-bottom:8px;">
+                    <div>
+                        <h2>🔖 圈選圖號・書籤工具・歸檔匯入</h2>
+                        <p class="note-text">因公司圖資系統位於內網，請產生書籤工具至內網查詢頁執行下載，再拖放或匯入歸檔資料夾。</p>
+                    </div>
+                    <button type="button" id="btnCloseBatchModal" class="icon-btn" aria-label="關閉">✕</button>
+                </div>
+
+                <div class="modal-section">
+                    <div class="panel-head-row">
+                        <h3>1. 已圈選圖號清單</h3>
+                        <div class="row-actions">
+                            <label class="note-text" style="display:inline-flex;align-items:center;gap:4px;">上限 <input type="number" id="batchMaxSheetsInput" class="input-sm mono" min="1" max="200" value="10" style="width:62px;" aria-label="單次圖號上限"> 圖號</label>
+                            <button type="button" id="btnClearRectSheets" class="mini-btn">清空圖號</button>
+                        </div>
+                    </div>
+                    <div id="batchSheetChips" class="sheet-chips" style="margin-top:6px;"></div>
+                    <div id="batchLimitAlert" class="limit-alert hidden" role="alert"></div>
+                    <div class="input-row" style="margin-top:6px;">
+                        <input type="text" id="batchAddSheetInput" class="input-sm flex-1 mono" placeholder="手動新增圖號，例：B5990" maxlength="5">
+                        <button type="button" id="btnBatchAddSheet" class="mini-btn btn-accent">＋ 新增</button>
+                    </div>
+                </div>
+
+                <div class="modal-section">
+                    <div class="panel-head-row">
+                        <h3>2. 勾選下載主題（9 大圖層）</h3>
+                        <div class="row-actions">
+                            <button type="button" id="btnThemesSelectAll" class="mini-btn">全選</button>
+                            <button type="button" id="btnThemesSelectNone" class="mini-btn">全不選</button>
+                        </div>
+                    </div>
+                    <div id="batchThemeChecks" class="theme-checks-grid" style="margin-top:6px;"></div>
+                    <div id="batchJobCount" class="note-text" style="margin-top:6px;font-weight:700;">0 張圖號 × 0 主題 = 0 份 PDF</div>
+                    <div id="batchArchivePreview" class="archive-preview mono"></div>
+                </div>
+
+                <div class="modal-section">
+                    <h3>3. 內網書籤工具（Bookmarklet）</h3>
+                    <div class="note-text" style="margin-top:2px;">以下網址皆為選填，不會硬編碼或傳送至任何外部伺服器。</div>
+                    <input type="text" id="bmUrlTemplateInput" class="input-full mono" placeholder="選填 URL 樣板：https://intranet/pdf?sheet={sheet}&layer={theme}" style="margin-top:6px;">
+                    <input type="text" id="bmUploadEndpointInput" class="input-full mono" placeholder="選填私人歸檔上傳端點：https://private.local/upload" style="margin-top:6px;">
+                    <div class="bm-drag-row">
+                        <a id="bookmarkletDragLink" class="pill-btn pill-accent" href="#">🔖 台電圖資批次下載（拖至書籤列）</a>
+                        <button type="button" id="btnCopyBookmarklet" class="mini-btn">📋 複製書籤碼</button>
+                        <button type="button" id="btnDownloadManifest" class="mini-btn">📄 下載任務清單</button>
+                    </div>
+                    <details class="bm-guide">
+                        <summary>📖 書籤工具使用說明（展開檢視）</summary>
+                        <ol id="bmGuideList"></ol>
+                    </details>
+                </div>
+
+                <div class="modal-section">
+                    <h3>4. 多檔／歸檔資料夾匯入</h3>
+                    <p class="note-text">支援路徑命名 <code>圖號/主題.pdf</code> 或檔名 <code>圖號_主題.pdf</code>；也可直接將多張 PDF 拖放到地圖上。</p>
+                    <div class="row-actions" style="margin-top:6px;">
+                        <label class="pill-btn pill-accent file-btn">
+                            📂 匯入歸檔資料夾
+                            <input type="file" id="archiveFolderInput" webkitdirectory multiple hidden>
+                        </label>
+                        <label class="pill-btn file-btn">
+                            📄 多檔匯入 PDF
+                            <input type="file" id="batchMultiPdfInput" accept=".pdf,.json,.geojson" multiple hidden>
+                        </label>
+                    </div>
+                    <div id="batchImportStatus" class="note-text" style="margin-top:6px;"></div>
+                </div>
+            </div>
+        </div>
 
         <!-- Private Loader Modal -->
         <div id="privateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="私人圖資與 GeoJSON 載入">
@@ -244,9 +349,9 @@
 
                 <div class="modal-section">
                     <h3>方式 A：本機檔案匯入</h3>
-                    <p class="note-text">選擇 A1 公司圖資 PDF（自動偵測檔名中的圖號如 <code>B5989</code> 與 8×5 格線）或 <code>.geojson</code> 繪圖檔，全程留在本機記憶體。</p>
+                    <p class="note-text">選擇 A1 公司圖資 PDF（自動偵測檔名中的圖號如 <code>B5989</code> 與主題圖層）或 <code>.geojson</code> / <code>.json</code> 設定檔，全程留在本機記憶體。</p>
                     <label class="pill-btn pill-accent file-btn" style="margin-top:6px;">
-                        選擇本機 PDF / GeoJSON
+                        選擇本機 PDF / GeoJSON / 設定檔
                         <input type="file" id="privateFileInput" accept=".pdf,.geojson,.json" multiple hidden>
                     </label>
                     <div id="privateFileStatus" class="note-text" style="margin-top:6px;"></div>
@@ -296,7 +401,9 @@
 
     <!-- Prototype UMD Modules -->
     <script src="js/georef-affine.js"></script>
+    <script src="js/layer-catalog.js"></script>
     <script src="js/eraser-manager.js"></script>
+    <script src="js/bookmarklet-builder.js"></script>
     <script src="js/draw-manager.js"></script>
     <script src="js/private-loader.js"></script>
     <script src="js/app.js"></script>

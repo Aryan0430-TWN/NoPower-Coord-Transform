@@ -436,6 +436,177 @@ html, body {
     box-shadow: var(--shadow);
 }
 
+/* Drop Overlay */
+.drop-overlay {
+    position: absolute;
+    inset: 10px;
+    border-radius: 18px;
+    border: 2.5px dashed var(--accent);
+    background: rgba(10, 15, 8, 0.72);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    font-weight: 800;
+    font-size: 1rem;
+    padding: 20px;
+    z-index: 820;
+    pointer-events: none;
+}
+
+/* Multi-layer Theme List */
+.theme-layer-list {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    max-height: 220px;
+    overflow-y: auto;
+    padding-right: 2px;
+}
+.theme-row {
+    border: 1px solid var(--border);
+    background: var(--elev);
+    border-radius: 10px;
+    padding: 6px 8px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+.theme-row.is-active { border-color: var(--accent); }
+.theme-row-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    font-size: 0.75rem;
+}
+.theme-label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-weight: 700;
+    cursor: pointer;
+    min-width: 0;
+}
+.theme-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+.theme-sliders {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px;
+    font-size: 0.68rem;
+    color: var(--text-muted);
+}
+.theme-slider-item {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+}
+.theme-slider-item input[type="range"] { flex: 1; min-width: 44px; accent-color: var(--accent); }
+
+/* Sheet chips & Batch modal */
+.sheet-chips, .theme-checks-grid {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+.sheet-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    font-size: 0.72rem;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    border: 1px solid rgba(184, 243, 59, 0.35);
+    color: var(--text);
+}
+.sheet-chip button {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    font-weight: 800;
+    padding: 0 2px;
+}
+.theme-check-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.74rem;
+    padding: 4px 8px;
+    border-radius: 8px;
+    background: var(--elev);
+    border: 1px solid var(--border);
+    cursor: pointer;
+}
+.bm-drag-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    align-items: center;
+    margin-top: 8px;
+}
+.bm-guide {
+    margin-top: 8px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--elev);
+    font-size: 0.74rem;
+}
+.bm-guide summary { cursor: pointer; font-weight: 700; }
+.bm-guide ol { margin: 6px 0 0 18px; display: flex; flex-direction: column; gap: 3px; color: var(--text-sec); }
+.archive-preview {
+    margin-top: 6px;
+    max-height: 82px;
+    overflow-y: auto;
+    font-size: 0.68rem;
+    color: var(--text-muted);
+    background: var(--elev);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 8px;
+}
+.sel-grid-label {
+    background: rgba(14, 116, 144, 0.92);
+    color: #fff;
+    font-size: 0.68rem;
+    font-weight: 800;
+    padding: 1px 6px;
+    border-radius: 999px;
+    white-space: nowrap;
+    box-shadow: 0 2px 6px rgba(0, 0, 0, 0.35);
+}
+
+.limit-alert {
+    margin-top: 6px;
+    padding: 8px 10px;
+    border-radius: 10px;
+    background: var(--danger-bg);
+    border: 1px solid var(--danger);
+    color: var(--danger);
+    font-size: 0.76rem;
+    font-weight: 700;
+    line-height: 1.4;
+}
+.is-disabled {
+    opacity: 0.48;
+    cursor: not-allowed !important;
+}
+
+#eraserBar {
+    flex-wrap: wrap;
+    max-width: calc(100% - 16px);
+    justify-content: center;
+}
+
 @media (max-width: 640px) {
     .top-bar { padding: 6px 8px; }
     .top-bar h1 { font-size: 0.86rem; }
@@ -457,5 +628,6 @@ html, body {
         right: 8px;
         width: calc(100% - 16px);
     }
-    .tool-btn { padding: 9px 9px; font-size: 0.74rem; }
+    .tool-btn { padding: 9px 7px; font-size: 0.72rem; }
+    .theme-sliders { grid-template-columns: 1fr; }
 }

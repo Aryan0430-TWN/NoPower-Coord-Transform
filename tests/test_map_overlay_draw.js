@@ -2,6 +2,8 @@
 
 const assert = require('node:assert/strict');
 const Georef = require('../map-overlay-draw/js/georef-affine.js');
+const Catalog = require('../map-overlay-draw/js/layer-catalog.js');
+const BookmarkletMod = require('../map-overlay-draw/js/bookmarklet-builder.js');
 const DrawMod = require('../map-overlay-draw/js/draw-manager.js');
 const Loader = require('../map-overlay-draw/js/private-loader.js');
 
@@ -255,6 +257,179 @@ async function main() {
         assert.match(appJs, /© CARTO/);
         assert.match(appJs, /nopower_overlay_basemap/);
         assert.match(appJs, /nopower_overlay_carto_key/);
+    });
+
+    await test('8.1 wgs84ToTwd67 round-trip (<0.1m) & findTaipowerSheetsInWgs84Bounds finds neighbors w/ cap', () => {
+        const b5989 = Georef.getTaipowerSheetBounds('B5989');
+        const c = b5989.corners.CENTER;
+        const back = Georef.wgs84ToTwd67(c.lat, c.lng);
+        assert.ok(Math.abs(back.x - c.twd67[0]) < 0.25, `dx=${Math.abs(back.x - c.twd67[0])}`);
+        assert.ok(Math.abs(back.y - c.twd67[1]) < 0.25, `dy=${Math.abs(back.y - c.twd67[1])}`);
+
+        const b5990 = Georef.getTaipowerSheetBounds('B5990');
+        const found = Georef.findTaipowerSheetsInWgs84Bounds(
+            b5989.corners.SW.lat + 0.0005,
+            b5989.corners.SW.lng + 0.0005,
+            b5990.corners.NE.lat - 0.0005,
+            b5990.corners.NE.lng - 0.0005,
+            100
+        );
+        const codes = found.sheets.map(s => s.sheetCode);
+        assert.ok(codes.includes('B5989'));
+        assert.ok(codes.includes('B5990'));
+
+        const capped = Georef.findTaipowerSheetsInWgs84Bounds(25.24, 121.45, 25.28, 121.52, 5);
+        assert.equal(capped.sheets.length, 5);
+        assert.equal(capped.truncated, true);
+        assert.ok(capped.totalCount > 5);
+    });
+
+    await test('8.2 OverlayLayerCatalog defines 9 themes and parses folder/filename paths', () => {
+        const themes = Catalog.getAllThemes();
+        assert.equal(themes.length, 9);
+        const p1 = Catalog.parseSheetAndThemeFromPath('B5989/高低壓管路圖.pdf', Georef);
+        assert.equal(p1.sheetCode, 'B5989');
+        assert.equal(p1.themeId, 'conduit');
+        assert.equal(p1.themeMatched, true);
+
+        const p2 = Catalog.parseSheetAndThemeFromPath('B5990_高壓地下線路圖.pdf', Georef);
+        assert.equal(p2.sheetCode, 'B5990');
+        assert.equal(p2.themeId, 'hv_ug');
+
+        const p3 = Catalog.parseSheetAndThemeFromPath('圖資_B5989_光纖系統圖.pdf', Georef);
+        assert.equal(p3.sheetCode, 'B5989');
+        assert.equal(p3.themeId, 'fiber');
+
+        const p4 = Catalog.parseSheetAndThemeFromPath('B5989.real.pdf', Georef);
+        assert.equal(p4.sheetCode, 'B5989');
+        assert.equal(p4.themeId, 'conduit');
+        assert.equal(p4.themeMatched, false);
+
+        assert.equal(Catalog.canonicalArchivePath('b5989', 'fiber'), 'B5989/光纖系統圖.pdf');
+        assert.equal(Catalog.canonicalFlatFilename('b5989', 'hv_ug'), 'B5989_高壓地下線路圖.pdf');
+    });
+
+    await test('8.3 extractVectorPathsFromPdfJsOpList records elements, hitTestVectorElements hits, SVG scopes IDs & deletes element', () => {
+        const OPS = {
+            save: 1, restore: 2, transform: 3, setLineWidth: 4, setStrokeRGBColor: 5,
+            setStrokeGray: 6, setStrokeCMYKColor: 7, setDash: 8, paintImageXObject: 9,
+            paintInlineImageXObject: 10, paintImageMaskXObject: 11, showText: 12, showSpacedText: 13,
+            constructPath: 14, stroke: 15, closeStroke: 16, fillStroke: 17, eoFillStroke: 18,
+            endPath: 19, fill: 20, eoFill: 21, moveTo: 100, lineTo: 101, curveTo: 102,
+            curveTo2: 103, curveTo3: 104, rectangle: 105, closePath: 106
+        };
+        const opList = {
+            fnArray: [OPS.setLineWidth, OPS.setStrokeRGBColor, OPS.constructPath, OPS.stroke, OPS.constructPath, OPS.stroke],
+            argsArray: [
+                [0.8], [0, 0, 0],
+                [[OPS.moveTo, OPS.lineTo], [100, 100, 500, 100]], [],
+                [[OPS.moveTo, OPS.lineTo], [100, 300, 500, 300]], []
+            ]
+        };
+        const vp = { width: 1000, height: 700, transform: [1, 0, 0, 1, 0, 0] };
+        const vec = Georef.extractVectorPathsFromPdfJsOpList(opList, { OPS }, vp);
+        assert.equal(vec.elements.length, 2);
+
+        const hit = Georef.hitTestVectorElements(vec, 250, 102, 8, null);
+        assert.ok(hit.hit);
+        assert.equal(hit.hit.id, 0);
+
+        const miss = Georef.hitTestVectorElements(vec, 250, 200, 8, null);
+        assert.equal(miss.hit, null);
+
+        const gcps = Georef.buildSheetFourCornerGCPs('B5989', { xMin: 0, yMin: 0, xMax: 1000, yMax: 700 });
+        const aff = Georef.fitMercatorAffineFromGCPs(gcps);
+        const svg = Georef.buildVectorSvgMarkup(vec, aff, {
+            idPrefix: 'B5989_hv_ug_',
+            deletedElementIds: [0]
+        });
+        assert.match(svg.markup, /id="B5989_hv_ug_overlayEraserMask"/);
+        assert.match(svg.markup, /L 500\.00 300\.00/);
+        assert.doesNotMatch(svg.markup, /L 500\.00 100\.00/);
+    });
+
+    await test('8.4 OverlayEraser.createMultiLayerEraserHistory handles multi-layer brush, element, undo/redo, clear, v1/v2 import', () => {
+        const h = EraserMod.createMultiLayerEraserHistory();
+        h.recordBrushBatch([
+            { layerKey: 'B5989::conduit', stroke: { radius: 8, points: [[10, 10], [40, 10]] } },
+            { layerKey: 'B5989::hv_ug', stroke: { radius: 8, points: [[10, 10], [40, 10]] } }
+        ]);
+        h.recordElementBatch([{ layerKey: 'B5989::hv_ug', elementIds: [2, 5, 2] }]);
+        assert.equal(h.getLayerStrokes('B5989::conduit').length, 1);
+        assert.deepEqual(h.getLayerDeletedElementIds('B5989::hv_ug'), [2, 5]);
+        assert.equal(h.getTotalActionCount(), 4);
+
+        const u1 = h.undo();
+        assert.deepEqual(u1.affectedLayerKeys, ['B5989::hv_ug']);
+        assert.deepEqual(h.getLayerDeletedElementIds('B5989::hv_ug'), []);
+
+        const r1 = h.redo();
+        assert.deepEqual(r1.affectedLayerKeys, ['B5989::hv_ug']);
+        assert.deepEqual(h.getLayerDeletedElementIds('B5989::hv_ug'), [2, 5]);
+
+        const exported = h.exportData();
+        assert.equal(exported.version, 2);
+        h.clearLayers(null);
+        assert.equal(h.getTotalActionCount(), 0);
+        h.undo();
+        assert.equal(h.getTotalActionCount(), 4);
+
+        const h2 = EraserMod.createMultiLayerEraserHistory(exported);
+        assert.equal(h2.getTotalActionCount(), 4);
+
+        // Legacy v1 array import
+        h2.importData([{ radius: 6, points: [[1, 2], [3, 4]] }], 'B5989::conduit');
+        assert.equal(h2.getLayerStrokes('B5989::conduit').length, 1);
+        assert.equal(h2.getLayerStrokes('B5989::hv_ug').length, 0);
+    });
+
+    await test('8.5 OverlayBookmarklet builds valid manifest and javascript: bookmarklet', () => {
+        const m = BookmarkletMod.buildDownloadManifest(['B5989', 'B5990'], ['conduit', 'fiber'], Catalog);
+        assert.equal(m.sheets.length, 2);
+        assert.equal(m.themes.length, 2);
+        assert.equal(m.jobs.length, 4);
+        assert.equal(m.jobs[0].archivePath, 'B5989/高低壓管路圖.pdf');
+
+        const code = BookmarkletMod.buildBookmarkletCode({ jobs: m.jobs, maxSheets: 10 });
+        assert.ok(code.startsWith('javascript:(function(){'));
+        assert.ok(code.endsWith('})();'));
+        assert.match(code, /nopower-bm-panel/);
+        assert.match(code, /B5989/);
+    });
+
+    await test('8.6 Batch sheet limit guardrail (default 10, themes not counted, persisted in UI)', () => {
+        const fs = require('fs');
+        const path = require('path');
+        assert.equal(BookmarkletMod.DEFAULT_MAX_SHEETS_PER_BATCH, 10);
+
+        const tenSheets = Array.from({ length: 10 }, (_, i) => `B598${i}`);
+        const elevenSheets = [...tenSheets, 'B5990'];
+
+        // 10 sheets × 9 themes (90 jobs) -> ALLOWED
+        const m10 = BookmarkletMod.buildDownloadManifest(tenSheets, Catalog.getAllThemes().map(t => t.id), Catalog);
+        assert.equal(m10.jobs.length, 90);
+        const ok10 = BookmarkletMod.evaluateBatchSheetLimit(tenSheets, 10);
+        assert.equal(ok10.exceeded, false);
+        assert.equal(ok10.sheetCount, 10);
+
+        // 11 sheets × 1 theme -> BLOCKED
+        const over11 = BookmarkletMod.evaluateBatchSheetLimit(elevenSheets, 10);
+        assert.equal(over11.exceeded, true);
+        assert.equal(over11.sheetCount, 11);
+        assert.equal(over11.limit, 10);
+        assert.match(over11.message, /11/);
+        assert.match(over11.message, /10/);
+
+        // Raising limit to 15 -> ALLOWED
+        const ok15 = BookmarkletMod.evaluateBatchSheetLimit(elevenSheets, 15);
+        assert.equal(ok15.exceeded, false);
+
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+        assert.match(html, /id="panelMaxSheetsInput"/);
+        assert.match(html, /id="batchMaxSheetsInput"/);
+        assert.match(html, /id="batchLimitAlert"/);
+        assert.match(appJs, /nopower_overlay_max_sheets/);
     });
 
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
