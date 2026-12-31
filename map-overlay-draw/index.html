@@ -1,0 +1,256 @@
+<!DOCTYPE html>
+<html lang="zh-TW" data-theme="dark">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=5.0, viewport-fit=cover">
+    <title>公司圖資 PDF 疊圖＋繪圖 · NoPower Map Overlay</title>
+    <link rel="icon" type="image/png" href="../favicon.png">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('nopower_theme');
+                var sysLight = window.matchMedia && window.matchMedia('(prefers-color-scheme: light)').matches;
+                var theme = (saved === 'light' || saved === 'dark') ? saved : (sysLight ? 'light' : 'dark');
+                document.documentElement.setAttribute('data-theme', theme);
+            } catch (e) { }
+        })();
+    </script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <link rel="stylesheet" href="styles.css">
+</head>
+
+<body>
+    <div class="app-shell">
+        <!-- Top Bar -->
+        <header class="top-bar glass-surface">
+            <div class="brand-row">
+                <a href="../index.html" class="icon-btn back-link" title="返回 NoPower 主地圖">←</a>
+                <div>
+                    <div class="title-line">
+                        <h1>圖資 PDF 疊圖＋繪圖</h1>
+                        <span id="overlayStatusBadge" class="badge">尚未載入圖資</span>
+                    </div>
+                    <p id="subStatusText" class="subtitle">支援台電 8×5 圖號格線四角自動對位 · ≥3 點仿射校正 · GeoJSON 繪圖</p>
+                </div>
+            </div>
+            <div class="top-actions">
+                <button type="button" id="btnTogglePanel" class="pill-btn">⚙️ 疊圖控制</button>
+                <button type="button" id="btnOpenPrivate" class="pill-btn pill-accent">🔒 私人載入</button>
+                <button type="button" id="btnThemeToggle" class="icon-btn" title="切換深/淺色" aria-label="切換主題">☀️</button>
+            </div>
+        </header>
+
+        <!-- Full-Bleed Real Leaflet Map -->
+        <main class="map-workspace">
+            <div id="leafletMap" class="leaflet-map-el" aria-label="公司圖資疊圖與繪圖地圖"></div>
+
+            <!-- Collapsible Overlay Control Card -->
+            <aside id="overlayPanel" class="overlay-panel glass-surface" aria-label="PDF 疊圖與圖號對位控制">
+                <div class="panel-section">
+                    <div class="panel-head-row">
+                        <strong>圖資 PDF 圖層</strong>
+                        <label class="switch-label">
+                            <input type="checkbox" id="chkPdfVisible" checked>
+                            <span>顯示</span>
+                        </label>
+                    </div>
+                    <div class="slider-row">
+                        <span>透明度</span>
+                        <input type="range" id="rngOpacity" min="0" max="100" value="85">
+                        <span id="opacityVal" class="mono">85%</span>
+                    </div>
+                    <div class="checks-row">
+                        <label class="chk-chip"><input type="checkbox" id="chkTransparentWhite" checked> 白底去背</label>
+                        <label class="chk-chip"><input type="checkbox" id="chkInvertDark"> 反白(衛星)</label>
+                        <label class="chk-chip"><input type="checkbox" id="chkCropGrid" checked> 裁切 8×5 內框</label>
+                        <label class="chk-chip"><input type="checkbox" id="chkShowGrid" checked> 圖號格線</label>
+                    </div>
+                </div>
+
+                <div class="panel-section">
+                    <div class="panel-head-row">
+                        <strong>圖號格線四角對位</strong>
+                        <button type="button" id="btnFitOverlay" class="mini-btn">置中</button>
+                    </div>
+                    <div class="input-row">
+                        <input type="text" id="sheetCodeInput" class="input-sm flex-1 mono" placeholder="例：B5989" maxlength="5">
+                        <button type="button" id="btnApplySheet" class="mini-btn btn-accent">套用對位</button>
+                    </div>
+                    <div id="alignInfoText" class="note-text">可匯入本機 DGN PDF 自動偵測圖號格線。</div>
+                </div>
+
+                <div class="panel-section">
+                    <div class="panel-head-row">
+                        <strong>底圖切換</strong>
+                    </div>
+                    <select id="basemapSelect" class="input-full">
+                        <option value="emap">國土測繪通用電子地圖</option>
+                        <option value="rudy">魯地圖 (MOI.OSM)</option>
+                        <option value="gmap">Google 街道圖</option>
+                        <option value="gsat">Google 衛星影像</option>
+                        <option value="ghyb">Google 混合圖</option>
+                        <option value="osm">OpenStreetMap</option>
+                    </select>
+                </div>
+
+                <div class="panel-section">
+                    <button type="button" id="btnStartGcp" class="pill-btn full-width">🎯 人工控制點校正 (≥3 點仿射)</button>
+                    <div id="gcpQuickBar" class="gcp-quick-bar hidden">
+                        <div class="note-text" id="gcpModeHint">請在 PDF 預覽點選圖上位置，再點選地圖對應位置。</div>
+                        <div class="row-actions">
+                            <button type="button" id="btnApplyGcp" class="mini-btn btn-accent">套用校正</button>
+                            <button type="button" id="btnResetGcp" class="mini-btn">重設</button>
+                            <button type="button" id="btnCloseGcp" class="mini-btn">關閉</button>
+                        </div>
+                    </div>
+                </div>
+
+                <div class="panel-section">
+                    <div class="panel-head-row">
+                        <strong>GeoJSON 繪圖 (<span id="featureCount">0</span>)</strong>
+                    </div>
+                    <div class="row-actions">
+                        <button type="button" id="btnExportGeoJson" class="mini-btn btn-accent">匯出 GeoJSON</button>
+                        <label class="mini-btn file-btn">
+                            匯入 GeoJSON
+                            <input type="file" id="importGeoJsonInput" accept=".geojson,.json" hidden>
+                        </label>
+                        <button type="button" id="btnClearFeatures" class="mini-btn">清空</button>
+                    </div>
+                </div>
+            </aside>
+
+            <!-- Interactive GCP Source PDF Picker Drawer (shown only during ≥3-point calibration) -->
+            <div id="gcpDrawer" class="gcp-drawer glass-surface hidden" aria-label="人工控制點校正工作區">
+                <div class="panel-head-row">
+                    <strong>🎯 控制點校正（≥3 點仿射）</strong>
+                    <span id="gcpRmseBadge" class="badge">0 點</span>
+                </div>
+                <p class="note-text" id="gcpStepHint">步驟 1：在下圖點選一個特徵點（如十字路口或圖格角點），再點右側/下方地圖對應位置。</p>
+                <div class="gcp-canvas-wrap">
+                    <canvas id="gcpPdfCanvas" class="gcp-pdf-canvas"></canvas>
+                </div>
+                <div id="gcpList" class="gcp-list"></div>
+                <div class="row-actions" style="margin-top:6px;">
+                    <button type="button" id="btnGcpSolve" class="pill-btn pill-accent">套用仿射校正</button>
+                    <button type="button" id="btnGcpClear" class="pill-btn">清除控制點</button>
+                    <button type="button" id="btnGcpDone" class="pill-btn">結束校正</button>
+                </div>
+            </div>
+
+            <!-- Live Drawing Draft Bar -->
+            <div id="draftBar" class="draft-bar glass-surface hidden">
+                <span id="draftStatusText" class="draft-text"></span>
+                <div class="row-actions">
+                    <button type="button" id="btnDraftUndo" class="mini-btn">復原一點</button>
+                    <button type="button" id="btnDraftFinish" class="mini-btn btn-accent">完成</button>
+                    <button type="button" id="btnDraftCancel" class="mini-btn">取消</button>
+                </div>
+            </div>
+
+            <!-- Selected Feature Editor Sheet -->
+            <div id="featureSheet" class="feature-sheet glass-surface hidden" role="dialog" aria-label="編輯繪圖圖徵">
+                <div class="panel-head-row">
+                    <div>
+                        <span id="fsTypeBadge" class="badge badge-accent">圖徵</span>
+                        <span id="fsMeasureText" class="mono note-inline"></span>
+                    </div>
+                    <button type="button" id="btnCloseFs" class="icon-btn" aria-label="關閉">✕</button>
+                </div>
+                <div class="fs-fields">
+                    <input type="text" id="fsLabelInput" class="input-sm flex-1" placeholder="標籤文字 / 名稱">
+                    <input type="color" id="fsColorInput" class="color-input" value="#e11d48" aria-label="顏色">
+                </div>
+                <input type="text" id="fsNoteInput" class="input-full" placeholder="備註（施工說明、管路編號…）" style="margin-top:6px;">
+                <div class="row-actions" style="margin-top:8px;">
+                    <button type="button" id="btnSaveFs" class="pill-btn pill-accent">儲存屬性</button>
+                    <button type="button" id="btnDeleteFs" class="pill-btn btn-danger">🗑️ 刪除</button>
+                </div>
+                <p class="note-text" style="margin-top:4px;">提示：可直接拖曳地圖上的白色圓點頂點修改位置並即時重算距離/面積。</p>
+            </div>
+
+            <!-- Bottom Mobile-Friendly Drawing Toolbar -->
+            <nav class="draw-toolbar glass-surface" aria-label="繪圖工具列">
+                <button type="button" class="tool-btn active" data-mode="view">👆 選取</button>
+                <button type="button" class="tool-btn" data-mode="point">📍 點</button>
+                <button type="button" class="tool-btn" data-mode="polyline">📏 線/量距</button>
+                <button type="button" class="tool-btn" data-mode="polygon">📐 面/面積</button>
+                <button type="button" class="tool-btn" data-mode="text">🏷️ 文字</button>
+            </nav>
+        </main>
+
+        <!-- Private Loader Modal -->
+        <div id="privateModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="私人圖資與 GeoJSON 載入">
+            <div class="modal-card glass-surface">
+                <div class="panel-head-row" style="margin-bottom:8px;">
+                    <div>
+                        <h2>🔒 私人載入（資料不進公開 repo）</h2>
+                        <p class="note-text">權杖僅保留於分頁記憶體（重整即清空），絕不寫入 localStorage。</p>
+                    </div>
+                    <button type="button" id="btnClosePrivate" class="icon-btn" aria-label="關閉">✕</button>
+                </div>
+
+                <div class="modal-section">
+                    <h3>方式 A：本機檔案匯入</h3>
+                    <p class="note-text">選擇 A1 公司圖資 PDF（自動偵測檔名中的圖號如 <code>B5989</code> 與 8×5 格線）或 <code>.geojson</code> 繪圖檔，全程留在本機記憶體。</p>
+                    <label class="pill-btn pill-accent file-btn" style="margin-top:6px;">
+                        選擇本機 PDF / GeoJSON
+                        <input type="file" id="privateFileInput" accept=".pdf,.geojson,.json" multiple hidden>
+                    </label>
+                    <div id="privateFileStatus" class="note-text" style="margin-top:6px;"></div>
+                </div>
+
+                <div class="modal-section">
+                    <h3>方式 B：私人 URL（預留權杖載入）</h3>
+                    <input type="url" id="privateUrlInput" class="input-full" placeholder="https://private.example/overlay-or-drawing.geojson">
+                    <div class="input-row" style="margin-top:6px;">
+                        <select id="privateAuthType" class="input-sm">
+                            <option value="bearer">Authorization: Bearer</option>
+                            <option value="header">X-Overlay-Token</option>
+                            <option value="none">無（測試網址）</option>
+                        </select>
+                        <input type="password" id="privateTokenInput" class="input-sm flex-1" placeholder="權杖僅存記憶體" autocomplete="off">
+                    </div>
+                    <div class="row-actions" style="margin-top:8px;">
+                        <button type="button" id="btnLoadPrivateUrl" class="pill-btn pill-accent">載入私人 URL</button>
+                        <button type="button" id="btnClearToken" class="pill-btn">清除權杖</button>
+                    </div>
+                    <div id="privateUrlStatus" class="note-text" style="margin-top:6px;"></div>
+                </div>
+            </div>
+        </div>
+
+        <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
+    </div>
+
+    <!-- Safe offline proj4 guard so ../core.js loads cleanly even without CDN -->
+    <script>
+        window.__proj4FallbackGuard = function () {
+            if (typeof window.proj4 !== 'function') {
+                var stub = function (src, dst, coord) { return coord; };
+                stub.defs = function () {};
+                stub.__isNoPowerFallbackStub = true;
+                window.proj4 = stub;
+            }
+        };
+    </script>
+    <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.min.js" onerror="window.__proj4FallbackGuard()"></script>
+    <script>window.__proj4FallbackGuard();</script>
+    <script src="../core.js"></script>
+
+    <!-- Leaflet & PDF.js -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+
+    <!-- Prototype UMD Modules -->
+    <script src="js/georef-affine.js"></script>
+    <script src="js/draw-manager.js"></script>
+    <script src="js/private-loader.js"></script>
+    <script src="js/app.js"></script>
+</body>
+
+</html>

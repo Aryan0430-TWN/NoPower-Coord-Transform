@@ -1,0 +1,8 @@
+# 私人真實公司圖資 PDF 與繪圖資料防呆（嚴禁 commit 進公開 repo）
+private/
+local-maps/
+*.private.json
+*.private.geojson
+*.real.pdf
+*.real.png
+*.real.svg
