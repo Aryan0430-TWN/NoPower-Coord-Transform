@@ -393,6 +393,57 @@ async function main() {
         assert.equal(tpc, 'https://linspace.somee.com/TPCToMap/?Branch=Keelung');
     });
 
+    // 7. Real-Visio PDF Compatibility Tests (strictly synthetic fixtures)
+    await test('7.1 Pure-JS PDF extractor handles /Rotate 90, /Encoding /Differences, and BI..ID..EI inline image', () => {
+        const stream = [
+            'BI /W 2 /H 2 /BPC 1 ID (fake_paren_in_binary EI ',
+            'q 0 0 0 RG 1 w',
+            '200 100 m 200 101 200 106 200 108 c S',
+            'Q',
+            'BT /F1 10 Tf 0 1 -1 0 220 120 Tm (\x01\x02) Tj ET'
+        ].join('\n');
+        const pdfText = [
+            '%PDF-1.3',
+            '1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj',
+            '2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 /Rotate 90 >> endobj',
+            '3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 600 800] /Rotate 90 /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj',
+            `4 0 obj << /Length ${Buffer.byteLength(stream, 'latin1')} >>\nstream\n${stream}\nendstream endobj`,
+            '5 0 obj << /Type /Font /Subtype /Type1 /Encoding 6 0 R >> endobj',
+            '6 0 obj << /Type /Encoding /Differences [1 /uni0053 /uni0038] >> endobj',
+            '%%EOF'
+        ].join('\n');
+        const ex = PdfExt.extractFromRawPdfBuffer(Buffer.from(pdfText, 'latin1'));
+        assert.equal(ex.width, 800);
+        assert.equal(ex.height, 600);
+        assert.equal(ex.rotate, 90);
+        assert.equal(ex.textItems.length, 1);
+        assert.equal(ex.textItems[0].text, 'S8');
+        assert.ok(ex.paths.some(p => p.isWavyUnderground === true), 'Expected wavy curve underground cable detection');
+    });
+
+    await test('7.2 Topology analyzer strictly caps wavy underground cables at low confidence / needs_review', () => {
+        const eqs = [
+            { id: 'SRC', name: 'SRC', type: 'source', diagramPos: { x: 100, y: 200 } },
+            { id: 'SW1', name: 'SW1', type: 'switch', diagramPos: { x: 140, y: 200 } }
+        ];
+        const paths = [];
+        for (let x = 100; x < 140; x += 8) {
+            paths.push({
+                segments: [{ type: 'line', x1: x, y1: 200, x2: x + 8, y2: 200, isWavy: true, fromCurve: true }],
+                isWavyUnderground: true,
+                isDashed: false,
+                strokeColor: '#000000',
+                hasCurve: true,
+                bbox: { x, y: 196, w: 8, h: 8 }
+            });
+        }
+        const res = Topo.analyzeTopologyFromVectors(eqs, paths, { pageWidth: 800, pageHeight: 600 });
+        assert.equal(res.connections.length, 1);
+        assert.equal(res.connections[0].lineType, 'underground');
+        assert.equal(res.connections[0].confidence, 'low');
+        assert.equal(res.connections[0].reviewStatus, 'needs_review');
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

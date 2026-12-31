@@ -1,4 +1,4 @@
-/* topology-analyzer.js - 實驗性向量路徑拓樸判讀器（含地下高壓線低信心強制標記與無接點交叉防護） (UMD) */
+/* topology-analyzer.js - 實驗性向量路徑拓樸判讀器（支援 Visio 波浪線地下高壓電纜低信心強制標記與無接點交叉防護） (UMD) */
 (function (root, factory) {
     if (typeof module === 'object' && module.exports) {
         module.exports = factory();
@@ -29,11 +29,7 @@
         const t = ((b.x1 - a.x1) * (b.y2 - b.y1) - (b.y1 - a.y1) * (b.x2 - b.x1)) / d;
         const u = ((b.x1 - a.x1) * (a.y2 - a.y1) - (b.y1 - a.y1) * (a.x2 - a.x1)) / d;
         if (t > 0.04 && t < 0.96 && u > 0.04 && u < 0.96) {
-            return {
-                x: a.x1 + t * (a.x2 - a.x1),
-                y: a.y1 + t * (a.y2 - a.y1),
-                t, u
-            };
+            return { x: a.x1 + t * (a.x2 - a.x1), y: a.y1 + t * (a.y2 - a.y1), t, u };
         }
         return null;
     }
@@ -46,7 +42,6 @@
 
     function isUndergroundColor(hex) {
         const c = String(hex || '').toLowerCase();
-        // 常見台電地下高壓/電纜線色：紫/藍/棕/洋紅（偏離純黑）
         if (!c.startsWith('#') || c.length !== 7) return false;
         const r = parseInt(c.slice(1, 3), 16);
         const g = parseInt(c.slice(3, 5), 16);
@@ -75,13 +70,11 @@
                 if (diffAng > 90) diffAng = 180 - diffAng;
                 if (diffAng >= 12) continue;
 
-                // 垂直距離（平行線間距）
                 const midBx = (b.x1 + b.x2) / 2;
                 const midBy = (b.y1 + b.y2) / 2;
                 const perp = Math.abs((midBx - a.x1) * (-uy) + (midBy - a.y1) * ux);
                 if (perp < 1 || perp >= 18) continue;
 
-                // 投影重疊比例 > 40%
                 const p1 = (b.x1 - a.x1) * ux + (b.y1 - a.y1) * uy;
                 const p2 = (b.x2 - a.x1) * ux + (b.y2 - a.y1) * uy;
                 const lo = Math.max(0, Math.min(p1, p2));
@@ -96,12 +89,6 @@
         return bundledIds;
     }
 
-    /**
-     * 實驗性拓樸判讀主函式
-     * @param {Array} equipments 設備熱區清單（含 diagramPos: {x, y}）
-     * @param {Array} paths 向量線段清單（含 segments, isDashed, strokeColor, hasCurve, bbox）
-     * @param {Object} options { pageWidth, pageHeight, junctionDots, undergroundCues, snapTolerance, nodeAttachRadius }
-     */
     function analyzeTopologyFromVectors(equipments, paths, options) {
         const opts = options || {};
         const pageW = opts.pageWidth || 1200;
@@ -111,6 +98,7 @@
         const dotRadius = opts.junctionDotTolerance || 10;
         const junctionDots = opts.junctionDots || [];
         const undergroundCues = opts.undergroundCues || [];
+        const undergroundMarkers = opts.undergroundMarkers || [];
 
         // 1. 攤平線段並過濾圖框邊界（>80% 寬高）
         const rawSegs = [];
@@ -118,20 +106,33 @@
         for (const p of (paths || [])) {
             const bw = p.bbox ? p.bbox.w : 0;
             const bh = p.bbox ? p.bbox.h : 0;
-            if (bw > pageW * 0.8 && bh > pageH * 0.8) continue;
+            if (bw > pageW * 0.8 || bh > pageH * 0.8) {
+                if (bw > pageW * 0.8 && bh > pageH * 0.8) continue;
+                if (bw > pageW * 0.85 || bh > pageH * 0.85) continue;
+            }
+            // 跳過右下角標題欄/修正日期表格框（常見台電圖框）
+            const bx = p.bbox ? p.bbox.x : 0;
+            const by = p.bbox ? p.bbox.y : 0;
+            if (bx > pageW * 0.80 && by > pageH * 0.85) continue;
 
             for (const s of (p.segments || [])) {
                 const len = dist(s.x1, s.y1, s.x2, s.y2);
                 if (len < 1.5) continue;
                 const reasons = new Set();
                 if (p.isDashed || (p.dashArray && p.dashArray.length > 0)) reasons.add('underground_dashed_stroke');
+                if (p.isWavyUnderground || s.isWavy) reasons.add('underground_wavy_cable');
                 if (isUndergroundColor(p.strokeColor)) reasons.add('underground_color_cue');
-                if (p.hasCurve || s.fromCurve) reasons.add('curved_cable_route');
+                if ((p.hasCurve || s.fromCurve) && !(p.isWavyUnderground || s.isWavy)) reasons.add('curved_cable_route');
 
-                // 檢查是否鄰近地下線文字提示
                 for (const cue of undergroundCues) {
                     if (pointToSegmentDist(cue.x, cue.y, s).d <= 36) {
                         reasons.add('underground_text_cue');
+                        break;
+                    }
+                }
+                for (const mk of undergroundMarkers) {
+                    if (pointToSegmentDist(mk.x, mk.y, s).d <= 14) {
+                        reasons.add('underground_marker_bridged');
                         break;
                     }
                 }
@@ -140,6 +141,7 @@
                     sid: `seg_${++sidCounter}`,
                     x1: s.x1, y1: s.y1, x2: s.x2, y2: s.y2,
                     isDashed: Boolean(p.isDashed || (p.dashArray && p.dashArray.length > 0)),
+                    isWavy: Boolean(p.isWavyUnderground || s.isWavy),
                     strokeColor: p.strokeColor || '#000000',
                     hasCurve: Boolean(p.hasCurve || s.fromCurve),
                     ugReasons: reasons
@@ -147,7 +149,7 @@
             }
         }
 
-        // 2. 偵測平行密集走線（管路多迴路 / underground duct bundle）
+        // 2. 偵測平行密集走線
         const parallelSet = detectParallelBundles(rawSegs);
         for (const s of rawSegs) {
             if (parallelSet.has(s.sid)) s.ugReasons.add('parallel_bundled_lines');
@@ -155,7 +157,7 @@
 
         // 3. 偵測交叉點：無實心接點圓點之十字交叉不得合併
         const crossingsDetected = [];
-        const tSplits = new Map(); // sid -> array of {t, x, y}
+        const tSplits = new Map();
         const addSplit = (sid, t, x, y) => {
             if (!tSplits.has(sid)) tSplits.set(sid, []);
             const arr = tSplits.get(sid);
@@ -166,6 +168,7 @@
             const a = rawSegs[i];
             for (let j = i + 1; j < rawSegs.length; j++) {
                 const b = rawSegs[j];
+                if (a.isWavy && b.isWavy) continue; // 相鄰波浪圓弧端點吸附，不做十字交叉誤判
                 const inter = segmentInteriorIntersection(a, b);
                 if (!inter) continue;
                 const hasDot = junctionDots.some(dot => dist(inter.x, inter.y, dot.x, dot.y) <= dotRadius);
@@ -185,7 +188,7 @@
             }
         }
 
-        // 4. T 型接點切分（線段端點落在另一線段內部）
+        // 4. T 型接點切分
         for (let i = 0; i < rawSegs.length; i++) {
             const a = rawSegs[i];
             for (let j = 0; j < rawSegs.length; j++) {
@@ -200,7 +203,6 @@
             }
         }
 
-        // 依切分點重建原子線段
         const atomicSegs = [];
         for (const s of rawSegs) {
             const splits = (tSplits.get(s.sid) || []).sort((p, q) => p.t - q.t);
@@ -222,7 +224,7 @@
 
         // 5. 建立圖頂點（端點吸附合併）
         const vertices = [];
-        const adj = new Map(); // vid -> [{ to, seg }]
+        const adj = new Map();
         const getVertex = (x, y) => {
             for (const v of vertices) {
                 if (dist(x, y, v.x, v.y) <= snapTol) return v.id;
@@ -241,7 +243,28 @@
             adj.get(v).push({ to: u, seg: s });
         }
 
-        // 6. 將設備熱區掛載到最近圖頂點/線段
+        // 5b. 跨接黃色地下標記符號（例如 14-24pt 寬的小黃塊 FCI/接頭符號）
+        for (const mk of undergroundMarkers) {
+            const nearbyVerts = vertices.filter(v => dist(v.x, v.y, mk.x, mk.y) <= 22);
+            if (nearbyVerts.length >= 2) {
+                // 連接最近的兩個不同頂點，並強制標註 underground_marker_bridged
+                nearbyVerts.sort((a, b) => dist(a.x, a.y, mk.x, mk.y) - dist(b.x, b.y, mk.x, mk.y));
+                for (let k = 0; k < Math.min(2, nearbyVerts.length - 1); k++) {
+                    const a = nearbyVerts[k];
+                    const b = nearbyVerts[k + 1];
+                    const syntheticSeg = {
+                        sid: `mk_${mk.x}_${mk.y}_${k}`,
+                        x1: a.x, y1: a.y, x2: b.x, y2: b.y,
+                        isDashed: false, isWavy: true, strokeColor: '#facc15', hasCurve: false,
+                        ugReasons: new Set(['underground_marker_bridged', 'underground_wavy_cable'])
+                    };
+                    adj.get(a.id).push({ to: b.id, seg: syntheticSeg });
+                    adj.get(b.id).push({ to: a.id, seg: syntheticSeg });
+                }
+            }
+        }
+
+        // 6. 將設備熱區掛載到最近圖頂點（忽略純標籤 junction 配電室框若旁邊已有開關，以免阻擋電流追蹤）
         const eqAttach = new Map();
         const unattachedEquipments = [];
         for (const eq of (equipments || [])) {
@@ -264,13 +287,14 @@
             }
         }
 
-        // 7. 沿圖邊追蹤設備之間的直接連接（遇到其他設備則停，避免跨接）
         const vertexById = new Map(vertices.map(v => [v.id, v]));
         const seenPairs = new Set();
         const connections = [];
 
         const REASON_LABELS = {
             underground_dashed_stroke: '虛線/點劃線（疑為地下高壓電纜）',
+            underground_wavy_cable: '波浪線/連續圓弧（22kV 地下高壓電纜，簡圖無法保證實際地理路徑）',
+            underground_marker_bridged: '經過黃色地下標記符號（需核對現場配電室卡）',
             underground_color_cue: '線色疑為地下電纜色',
             underground_text_cue: '鄰近地下/管路/電纜文字標註',
             curved_cable_route: '曲線路徑（非典型架空直線）',
@@ -279,17 +303,15 @@
             ambiguous_node_attach: '設備熱區鄰近多條線段（掛載不確定）'
         };
 
+        // 7. 沿圖邊追蹤設備間直接連接
         for (const eq of (equipments || [])) {
             const startInfo = eqAttach.get(eq.id);
             if (!startInfo) continue;
 
-            // BFS / DFS 追蹤不經過其他設備的路徑
             const queue = [{ vid: startInfo.vid, pathSegs: [], pathVerts: [startInfo.vid], visited: new Set([startInfo.vid]) }];
             while (queue.length > 0) {
                 const cur = queue.shift();
                 const curV = vertexById.get(cur.vid);
-
-                // 如果到達另一個設備
                 const otherEqs = curV.eqIds.filter(id => id !== eq.id);
                 if (cur.pathSegs.length > 0 && otherEqs.length > 0) {
                     for (const targetId of otherEqs) {
@@ -303,13 +325,14 @@
                         for (const seg of cur.pathSegs) {
                             for (const rc of seg.ugReasons) {
                                 reasonCodes.add(rc);
-                                if (rc === 'underground_dashed_stroke' || rc === 'underground_text_cue' || rc === 'underground_color_cue') {
+                                if (rc === 'underground_dashed_stroke' || rc === 'underground_wavy_cable' ||
+                                    rc === 'underground_marker_bridged' || rc === 'underground_text_cue' ||
+                                    rc === 'underground_color_cue') {
                                     isUnderground = true;
                                 }
                             }
                         }
 
-                        // 檢查是否鄰近無接點交叉
                         const touchesCrossing = cur.pathSegs.some(seg =>
                             crossingsDetected.some(cr => cr.segA === seg.sid.split('_').slice(0, 2).join('_') || cr.segB === seg.sid.split('_').slice(0, 2).join('_'))
                         );
@@ -318,9 +341,10 @@
                             reasonCodes.add('ambiguous_node_attach');
                         }
 
-                        // 計算信心分數
                         let score = 0.94;
+                        if (reasonCodes.has('underground_wavy_cable')) score -= 0.56;
                         if (reasonCodes.has('underground_dashed_stroke')) score -= 0.45;
+                        if (reasonCodes.has('underground_marker_bridged')) score -= 0.12;
                         if (reasonCodes.has('underground_text_cue')) score -= 0.30;
                         if (reasonCodes.has('underground_color_cue')) score -= 0.25;
                         if (reasonCodes.has('parallel_bundled_lines')) score -= 0.22;
@@ -329,12 +353,11 @@
                         if (reasonCodes.has('ambiguous_node_attach')) score -= 0.15;
                         score = Math.max(0.05, Math.min(0.98, Number(score.toFixed(2))));
 
-                        // 強制誠實規則：地下線一律硬上限為 low + needs_review
                         let lineType = isUnderground ? 'underground' : 'overhead';
                         let confidence;
                         let reviewStatus;
                         if (isUnderground || reasonCodes.has('parallel_bundled_lines')) {
-                            if (isUnderground) score = Math.min(score, 0.42);
+                            if (isUnderground) score = Math.min(score, 0.38);
                             confidence = 'low';
                             reviewStatus = 'needs_review';
                         } else if (score >= 0.80 && !touchesCrossing) {
@@ -348,10 +371,14 @@
                             reviewStatus = 'needs_review';
                         }
 
-                        const polyline = cur.pathVerts.map(vid => {
+                        // 簡化連續共線的折線點
+                        const rawPts = cur.pathVerts.map(vid => {
                             const vv = vertexById.get(vid);
                             return [Number(vv.x.toFixed(1)), Number(vv.y.toFixed(1))];
                         });
+                        const polyline = rawPts.length > 2
+                            ? rawPts.filter((pt, idx) => idx === 0 || idx === rawPts.length - 1 || idx % 3 === 0)
+                            : rawPts;
 
                         connections.push({
                             id: `c_${eq.id}_${targetId}`,
@@ -385,12 +412,6 @@
         }
 
         const total = connections.length;
-        const highCount = connections.filter(c => c.confidence === 'high').length;
-        const medCount = connections.filter(c => c.confidence === 'medium').length;
-        const lowCount = connections.filter(c => c.confidence === 'low').length;
-        const ugCount = connections.filter(c => c.lineType === 'underground').length;
-        const needsReviewCount = connections.filter(c => c.reviewStatus === 'needs_review').length;
-
         return {
             connections,
             unattachedEquipments,
@@ -400,11 +421,11 @@
                 atomicSegments: atomicSegs.length,
                 crossingsCount: crossingsDetected.length,
                 totalConnections: total,
-                highConfidenceCount: highCount,
-                mediumConfidenceCount: medCount,
-                lowConfidenceCount: lowCount,
-                undergroundCount: ugCount,
-                needsReviewCount,
+                highConfidenceCount: connections.filter(c => c.confidence === 'high').length,
+                mediumConfidenceCount: connections.filter(c => c.confidence === 'medium').length,
+                lowConfidenceCount: connections.filter(c => c.confidence === 'low').length,
+                undergroundCount: connections.filter(c => c.lineType === 'underground').length,
+                needsReviewCount: connections.filter(c => c.reviewStatus === 'needs_review').length,
                 unattachedCount: unattachedEquipments.length
             }
         };

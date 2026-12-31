@@ -166,7 +166,9 @@
             pdfCanvas.classList.add('hidden');
             const imgSrc = asset && asset.url
                 ? asset.url
-                : (feeder.isSyntheticDemo ? 'data/demo-cf54-synthetic.svg' : '');
+                : (ref && ref.toLowerCase().endsWith('.svg')
+                    ? (ref.includes('/') ? ref : (feeder.isSyntheticDemo ? `data/${ref}` : ''))
+                    : (feeder.isSyntheticDemo ? 'data/demo-cf54-synthetic.svg' : ''));
             if (imgSrc) {
                 baseLayer.innerHTML = `<img src="${esc(imgSrc)}" width="${w}" height="${h}" alt="${esc(feeder.feederId)} 饋線簡圖">`;
             } else {
@@ -586,25 +588,37 @@
             extracted = PdfExt.extractFromRawPdfBuffer(new Uint8Array(buf));
         }
 
-        const { equipments, undergroundCues } = PdfExt.buildHotspotsFromText(extracted.textItems, { width: extracted.width, height: extracted.height });
-        const topoRes = Topo.analyzeTopologyFromVectors(equipments, extracted.paths, {
-            pageWidth: extracted.width,
-            pageHeight: extracted.height,
-            junctionDots: extracted.junctionDots,
-            undergroundCues
-        });
+        const { topoRes, feeder } = await (async () => {
+            const hs = PdfExt.buildHotspotsFromText(extracted.textItems, { width: extracted.width, height: extracted.height }, {
+                substationsByCode: getSubstationsMap()
+            });
+            const tr = Topo.analyzeTopologyFromVectors(hs.equipments, extracted.paths, {
+                pageWidth: extracted.width,
+                pageHeight: extracted.height,
+                junctionDots: extracted.junctionDots,
+                undergroundCues: hs.undergroundCues,
+                undergroundMarkers: extracted.undergroundMarkers || []
+            });
+            const fid = file.name.replace(/\.pdf$/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'PRIVATE1';
+            const fd = Schema.normalizeFeeder({
+                feederId: fid,
+                name: `${file.name}（本機抽取）`,
+                isSyntheticDemo: false,
+                diagram: { fileRef: file.name, mimeType: 'application/pdf', page: 1, width: extracted.width, height: extracted.height, sourceType: 'visio_pdf' },
+                equipments: hs.equipments,
+                connections: tr.connections,
+                topologyStats: tr.topologyStats
+            }, getSubstationsMap());
+            return { topoRes: tr, feeder: fd };
+        })();
 
-        state.diagramAssets.set(file.name, { kind: 'pdf', file });
-        const feederId = file.name.replace(/\.pdf$/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'PRIVATE1';
-        const feeder = Schema.normalizeFeeder({
-            feederId,
-            name: `${file.name}（本機抽取）`,
-            isSyntheticDemo: false,
-            diagram: { fileRef: file.name, mimeType: 'application/pdf', page: 1, width: extracted.width, height: extracted.height, sourceType: 'visio_pdf' },
-            equipments,
-            connections: topoRes.connections,
-            topologyStats: topoRes.topologyStats
-        }, getSubstationsMap());
+        if (!window.pdfjsLib && typeof PdfExt.renderExtractedPdfToSvg === 'function') {
+            const svgStr = PdfExt.renderExtractedPdfToSvg(extracted);
+            const svgBlob = new Blob([svgStr], { type: 'image/svg+xml' });
+            state.diagramAssets.set(file.name, { kind: 'svg', url: URL.createObjectURL(svgBlob), file });
+        } else {
+            state.diagramAssets.set(file.name, { kind: 'pdf', file });
+        }
 
         state.dataset = Schema.normalizeFeederDataset({
             substations: state.dataset?.substations || [],
@@ -624,6 +638,31 @@
         state.switchOverrides = {};
         state.selectedEqId = null;
         recomputeAndRenderAll(true);
+    }
+
+    async function tryLoadPrivateFromQuery() {
+        try {
+            const sp = new URLSearchParams(window.location.search || '');
+            const rel = (sp.get('private') || '').trim();
+            if (!rel) return false;
+            // 安全限制：只允許載入已被 .gitignore 忽略的 private/ 或 local-feeders/ 相對路徑
+            if (!/^(?:private|local-feeders)\/[A-Za-z0-9._/-]+\.json$/i.test(rel) || rel.includes('..')) {
+                showToast('私人快速載入只接受 private/ 或 local-feeders/ 下的 .json 檔');
+                return false;
+            }
+            const resp = await fetch(rel);
+            if (!resp.ok) return false;
+            const json = await resp.json();
+            state.dataset = Schema.normalizeFeederDataset(json);
+            state.activeFeederId = state.dataset.feeders[0]?.feederId || null;
+            state.switchOverrides = {};
+            state.selectedEqId = null;
+            recomputeAndRenderAll(true);
+            showToast(`已從私人目錄載入 ${state.activeFeederId || ''}`);
+            return true;
+        } catch (e) {
+            return false;
+        }
     }
 
     function bindEvents() {
@@ -908,7 +947,8 @@
         const theme = document.documentElement.getAttribute('data-theme') || 'dark';
         $('btnThemeToggle').textContent = theme === 'dark' ? '☀️' : '🌙';
         bindEvents();
-        await loadDemoData();
+        const loadedPrivate = await tryLoadPrivateFromQuery();
+        if (!loadedPrivate) await loadDemoData();
     }
 
     init();

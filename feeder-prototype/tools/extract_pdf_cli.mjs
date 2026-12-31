@@ -24,25 +24,19 @@ function pdfEscapeAscii(str) {
 }
 
 /**
- * 建置合法二進位 PDF 1.4 向量簡圖（含 BT/Tm/Tj 文字、UTF-16BE 中文、實線/虛線/曲線/接點圓點）
+ * 建置合法二進位 PDF 1.4 向量簡圖（含 BT/Tm/TJ 文字、UTF-16BE 中文、實線/虛線/曲線/接點圓點）
  */
 export function buildSyntheticVisioPdf(spec) {
     const W = spec.width || 1000;
     const H = spec.height || 640;
     const cmds = [];
-
-    // 轉為 PDF 左下角原點座標
     const py = (y) => (H - y).toFixed(2);
 
-    // 繪製向量線段
     for (const ln of (spec.lines || [])) {
         cmds.push('q');
         cmds.push(`${(ln.width || 2).toFixed(2)} w`);
-        if (Array.isArray(ln.dash) && ln.dash.length > 0) {
-            cmds.push(`[${ln.dash.join(' ')}] 0 d`);
-        } else {
-            cmds.push('[] 0 d');
-        }
+        if (Array.isArray(ln.dash) && ln.dash.length > 0) cmds.push(`[${ln.dash.join(' ')}] 0 d`);
+        else cmds.push('[] 0 d');
         const col = ln.rgb || [0, 0, 0];
         cmds.push(`${col[0]} ${col[1]} ${col[2]} RG`);
         cmds.push(`${ln.x1.toFixed(2)} ${py(ln.y1)} m`);
@@ -56,7 +50,6 @@ export function buildSyntheticVisioPdf(spec) {
         cmds.push('Q');
     }
 
-    // 繪製實心接點圓點（小矩形近似供 PDF 抽取器偵測 junctionDot）
     for (const d of (spec.junctionDots || [])) {
         const r = d.r || 3;
         cmds.push('q');
@@ -65,7 +58,6 @@ export function buildSyntheticVisioPdf(spec) {
         cmds.push('Q');
     }
 
-    // 繪製文字（ASCII 用 literal string，含非 ASCII 中文/★ 用 UTF-16BE hex）
     for (const t of (spec.texts || [])) {
         const fsSize = t.fontSize || 11;
         const isAscii = /^[\x20-\x7E]*$/.test(t.text);
@@ -101,56 +93,124 @@ export function buildSyntheticVisioPdf(spec) {
         pdf += `${String(offsets[i]).padStart(10, '0')} 00000 n \n`;
     }
     pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefPos}\n%%EOF\n`;
-
     return Buffer.from(pdf, 'latin1');
 }
 
-export function extractPdfFileToFeeder(pdfPath, feederId) {
+export function extractPdfFileToFeeder(pdfPath, opts) {
+    const options = typeof opts === 'string' ? { feederId: opts } : (opts || {});
     const buf = fs.readFileSync(pdfPath);
     const extracted = PdfExt.extractFromRawPdfBuffer(buf);
-    const { equipments, undergroundCues } = PdfExt.buildHotspotsFromText(extracted.textItems, { width: extracted.width, height: extracted.height });
+    const baseName = path.basename(pdfPath);
+    const id = options.feederId || baseName.replace(/\.pdf$/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'FEEDER1';
+
+    const substations = Array.isArray(options.substations) ? options.substations : [];
+    const subMap = new Map(substations.map(s => [s.code, s]));
+
+    const { equipments, undergroundCues } = PdfExt.buildHotspotsFromText(
+        extracted.textItems,
+        { width: extracted.width, height: extracted.height },
+        { feederId: id, substationsByCode: subMap }
+    );
     const topo = Topo.analyzeTopologyFromVectors(equipments, extracted.paths, {
         pageWidth: extracted.width,
         pageHeight: extracted.height,
         junctionDots: extracted.junctionDots,
-        undergroundCues
+        undergroundCues,
+        undergroundMarkers: extracted.undergroundMarkers || []
     });
-    const baseName = path.basename(pdfPath);
-    const id = feederId || baseName.replace(/\.pdf$/i, '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 12) || 'FEEDER1';
+
     const feeder = Schema.normalizeFeeder({
         feederId: id,
-        name: `${baseName} (CLI 抽取)`,
+        name: options.name || `${id} 簡圖（私人 PDF 抽取）`,
         isSyntheticDemo: false,
         diagram: {
-            fileRef: baseName,
-            mimeType: 'application/pdf',
+            fileRef: options.fileRef || baseName,
+            mimeType: options.fileRef && options.fileRef.endsWith('.svg') ? 'image/svg+xml' : 'application/pdf',
             page: 1,
             width: extracted.width,
             height: extracted.height,
             sourceType: 'visio_pdf'
         },
+        geoReference: {
+            feederBounds: {
+                gridSheets: options.gridSheets || []
+            }
+        },
         equipments,
         connections: topo.connections,
         topologyStats: topo.topologyStats
-    });
-    const aligned = Georef.alignFeederEquipmentToGeo(feeder);
+    }, subMap);
+
+    const aligned = Georef.alignFeederEquipmentToGeo(feeder, subMap);
     feeder.equipments = aligned.equipments;
-    return { extracted, undergroundCues, topo, feeder, geoStats: aligned.stats };
+    const svg = PdfExt.renderExtractedPdfToSvg(extracted);
+    return { extracted, undergroundCues, topo, feeder, svg, geoStats: aligned.stats };
 }
 
-// Direct CLI execution
+function parseCliArgs(argv) {
+    const positional = [];
+    const flags = {};
+    for (let i = 0; i < argv.length; i++) {
+        const a = argv[i];
+        if (a.startsWith('--')) {
+            const key = a.slice(2);
+            const val = argv[i + 1] && !argv[i + 1].startsWith('--') ? argv[++i] : true;
+            flags[key] = val;
+        } else {
+            positional.push(a);
+        }
+    }
+    return { positional, flags };
+}
+
 if (process.argv[1] && path.resolve(process.argv[1]) === path.resolve(fileURLToPath(import.meta.url))) {
-    const input = process.argv[2];
-    const output = process.argv[3];
+    const { positional, flags } = parseCliArgs(process.argv.slice(2));
+    const input = positional[0];
+    const output = positional[1];
     if (!input) {
-        console.error('用法：node feeder-prototype/tools/extract_pdf_cli.mjs <input.pdf> [output.private.json]');
+        console.error('用法：node feeder-prototype/tools/extract_pdf_cli.mjs <input.pdf> [output.private.json] [--feeder CF54] [--svg out.svg] [--substation CF:茄苳變電所:B8347DD48] [--grid-sheets B8046,B8147,...] [--bundle]');
         process.exit(1);
     }
-    const res = extractPdfFileToFeeder(input);
-    const json = JSON.stringify(res.feeder, null, 2);
+
+    const substations = [];
+    if (flags.substation) {
+        const list = String(flags.substation).split(',');
+        for (const item of list) {
+            const [code, name, gridCode] = item.split(':');
+            if (code && name) {
+                const parsed = gridCode ? Georef.parseTaipowerGridCode(gridCode) : null;
+                substations.push(Schema.normalizeSubstation({
+                    code, name, gridCode: gridCode || null,
+                    geo: parsed ? { lat: parsed.lat, lng: parsed.lng, twd67: parsed.twd67, twd97: parsed.twd97, source: 'taipower_grid', accuracyMeters: parsed.accuracyMeters } : null
+                }));
+            }
+        }
+    }
+    const gridSheets = flags['grid-sheets'] ? String(flags['grid-sheets']).split(',').map(s => s.trim().toUpperCase()).filter(Boolean) : [];
+    const svgOut = flags.svg ? String(flags.svg) : null;
+    const fileRef = svgOut && output ? path.relative(path.resolve(path.dirname(output), '..'), path.resolve(svgOut)).replace(/\\/g, '/') : undefined;
+
+    const res = extractPdfFileToFeeder(input, {
+        feederId: flags.feeder ? String(flags.feeder).toUpperCase() : undefined,
+        substations,
+        gridSheets,
+        fileRef
+    });
+
+    if (svgOut) {
+        fs.mkdirSync(path.dirname(svgOut), { recursive: true });
+        fs.writeFileSync(svgOut, res.svg, 'utf8');
+        console.log(`已輸出離線向量 SVG 至 ${svgOut}`);
+    }
+
+    const payload = flags.bundle
+        ? Schema.normalizeFeederDataset({ substations, feeders: [res.feeder] })
+        : res.feeder;
+    const json = JSON.stringify(payload, null, 2);
     if (output) {
+        fs.mkdirSync(path.dirname(output), { recursive: true });
         fs.writeFileSync(output, json, 'utf8');
-        console.log(`已輸出至 ${output}（設備 ${res.feeder.equipments.length} 台、連線 ${res.feeder.connections.length} 條、待校正 ${res.topo.topologyStats.needsReviewCount} 條）`);
+        console.log(`已輸出至 ${output}（設備 ${res.feeder.equipments.length} 台、連線 ${res.feeder.connections.length} 條、地下線 ${res.topo.topologyStats.undergroundCount} 條、待校正 ${res.topo.topologyStats.needsReviewCount} 條）`);
     } else {
         console.log(json);
     }
