@@ -1226,6 +1226,7 @@
         } else {
             setBadge(entry.activeRenderMode === 'vector_svg' ? `${entry.sheetCode} · SVG 銳利` : `${entry.sheetCode} · 點陣`, 'badge-ok');
         }
+        updateGcpRestoreButtons();
     }
 
     async function renderLayerEntry(entry, fitMap) {
@@ -1433,6 +1434,33 @@
         return { entry, detected, vectorData, sheetCode: inferredSheet, themeId };
     }
 
+    function updateGcpRestoreButtons() {
+        const entry = getActiveEntry();
+        const isManualGcp = Boolean(entry && entry.activeAffine && entry.activeAffine.method === 'manual_gcp_affine');
+        ['btnRestoreSheetAlignTop', 'btnRestoreSheetAlign', 'btnGcpRestore'].forEach(id => {
+            const el = $(id);
+            if (el) el.classList.toggle('hidden', !isManualGcp);
+        });
+    }
+
+    function restoreToSheetAlignWithNudge() {
+        const entry = getActiveEntry();
+        if (!entry) return;
+        const snap = entry.preGcpSnapshot;
+        const targetSheet = (snap && snap.sheetCode) || entry.sheetCode || state.sheetCode;
+        if (snap && snap.nudgeOffset) {
+            state.nudgeOffset = { dx: snap.nudgeOffset.dx, dy: snap.nudgeOffset.dy };
+            updateNudgeUi();
+            persistNudgeState();
+        }
+        entry.preGcpSnapshot = null;
+        alignEntryToSheetCode(entry, targetSheet, false);
+        redrawGcpCanvasAndPins();
+        updateGcpRestoreButtons();
+        saveDraftConfig();
+        showToast(`✅ 已還原至四角對位＋方向鍵微調（dx: ${formatOffsetVal(state.nudgeOffset.dx)}m, dy: ${formatOffsetVal(state.nudgeOffset.dy)}m）`);
+    }
+
     function redrawGcpCanvasAndPins() {
         const entry = getActiveEntry();
         const canvas = $('gcpPdfCanvas');
@@ -1467,18 +1495,62 @@
                 icon: L.divIcon({ className: 'gcp-pin-wrap', html: `<div class="gcp-pin">${idx + 1}</div>`, iconSize: [0, 0] })
             }).addTo(state.gcpPinGroup);
         });
+
+        const previewBox = $('gcpPreviewBox');
         const aff = entry && entry.activeAffine;
-        $('gcpRmseBadge').textContent = aff && aff.method === 'manual_gcp_affine'
-            ? `${state.gcpPairs.length} 點 · RMSE ${aff.rmseMeters}m`
-            : `${state.gcpPairs.length} 點`;
+        let displayAff = aff;
+        if (state.gcpPairs.length >= 3 && entry && entry.sourceCanvas) {
+            const previewAff = Georef.fitMercatorAffineFromGCPs(state.gcpPairs);
+            if (previewAff.ok) {
+                displayAff = previewAff;
+                const pixBounds = (entry.detectedGrid && entry.detectedGrid.detected)
+                    ? entry.detectedGrid.pixelBounds
+                    : { xMin: 0, yMin: 0, xMax: entry.sourceCanvas.width, yMax: entry.sourceCanvas.height };
+                const cmp = Georef.compareAffineTransforms(aff, previewAff, pixBounds);
+                if (previewBox && cmp) {
+                    previewBox.classList.remove('hidden');
+                    previewBox.classList.toggle('is-warn', Boolean(cmp.warning));
+                    const warnLine = cmp.warning
+                        ? '<div style="margin-top:3px;font-weight:700;">⚠️ 預估偏移或誤差偏大，一般向量圖資建議改用「四角對位＋方向鍵微調」。</div>'
+                        : '';
+                    previewBox.innerHTML =
+                        `<div><b>套用前預覽：</b>RMSE <span class="mono">${cmp.beforeRmseMeters}m → ${cmp.afterRmseMeters}m</span></div>` +
+                        `<div>校正前後偏移：中心 <span class="mono">${formatOffsetVal(cmp.dxMeters)}m / ${formatOffsetVal(cmp.dyMeters)}m</span>（距離 <span class="mono">${cmp.centerShiftMeters}m</span>），四角最大偏移 <span class="mono">${cmp.maxCornerShiftMeters}m</span></div>` +
+                        warnLine;
+                    L.polygon(cmp.previewCornersLatLng, {
+                        color: '#f59e0b', weight: 2.2, dashArray: '6 5',
+                        fillColor: '#fbbf24', fillOpacity: 0.08, interactive: false
+                    }).addTo(state.gcpPinGroup);
+                }
+                $('gcpRmseBadge').textContent = `${state.gcpPairs.length} 點 · 預估 RMSE ${previewAff.rmseMeters}m`;
+            } else {
+                if (previewBox) {
+                    previewBox.classList.remove('hidden');
+                    previewBox.classList.add('is-warn');
+                    previewBox.textContent = `⚠️ ${previewAff.error}`;
+                }
+                $('gcpRmseBadge').textContent = `${state.gcpPairs.length} 點`;
+            }
+        } else {
+            if (previewBox) {
+                previewBox.classList.add('hidden');
+                previewBox.classList.remove('is-warn');
+                previewBox.innerHTML = '';
+            }
+            $('gcpRmseBadge').textContent = aff && aff.method === 'manual_gcp_affine'
+                ? `${state.gcpPairs.length} 點 · RMSE ${aff.rmseMeters}m`
+                : `${state.gcpPairs.length} 點`;
+        }
+
         $('gcpList').innerHTML = state.gcpPairs.map((p, idx) => {
-            const res = aff && aff.residuals ? aff.residuals[idx] : null;
+            const res = displayAff && displayAff.residuals ? displayAff.residuals[idx] : null;
             return `<div class="gcp-row"><span><b>P${idx + 1}</b> (${Math.round(p.px)},${Math.round(p.py)}) ↔ ${p.lat.toFixed(5)},${p.lng.toFixed(5)}${res ? ` · 誤差 ${res.errorMeters}m` : ''}</span><button type="button" class="mini-btn js-del-gcp" data-idx="${idx}">✕</button></div>`;
         }).join('');
         $('gcpList').querySelectorAll('.js-del-gcp').forEach(b => b.addEventListener('click', () => {
             state.gcpPairs.splice(Number(b.dataset.idx), 1);
             redrawGcpCanvasAndPins();
         }));
+        updateGcpRestoreButtons();
     }
 
     function openBatchModal() {
@@ -2105,6 +2177,7 @@
             state.gcpMode = false;
             state.gcpPendingPx = null;
             $('gcpDrawer').classList.add('hidden');
+            state.gcpPinGroup.clearLayers();
         });
         $('btnGcpClear').addEventListener('click', () => {
             state.gcpPairs = []; state.gcpPendingPx = null; redrawGcpCanvasAndPins();
@@ -2125,11 +2198,23 @@
             if (!entry) return;
             const aff = Georef.fitMercatorAffineFromGCPs(state.gcpPairs);
             if (!aff.ok) { showToast(aff.error); return; }
+            if (!entry.preGcpSnapshot && entry.activeAffine && entry.activeAffine.method === 'sheet_four_corner_affine') {
+                entry.preGcpSnapshot = {
+                    sheetCode: entry.sheetCode,
+                    nudgeOffset: { ...state.nudgeOffset }
+                };
+            }
             entry.baseAffine = aff;
-            entry.activeAffine = Georef.offsetMercatorAffine(aff, state.nudgeOffset.dx, state.nudgeOffset.dy);
+            entry.activeAffine = Georef.offsetMercatorAffine(aff, 0, 0);
             renderLayerEntry(entry, false);
             redrawGcpCanvasAndPins();
-            showToast(`✅ 仿射校正完成（${aff.pointCount} 點，RMSE ${aff.rmseMeters}m）`);
+            updateGcpRestoreButtons();
+            saveDraftConfig();
+            showToast(`✅ 已套用人工控制點校正（RMSE ${aff.rmseMeters}m；可隨時一鍵還原四角對位）`);
+        });
+        ['btnRestoreSheetAlignTop', 'btnRestoreSheetAlign', 'btnGcpRestore'].forEach(id => {
+            const el = $(id);
+            if (el) el.addEventListener('click', restoreToSheetAlignWithNudge);
         });
 
         // Upgraded Eraser controls

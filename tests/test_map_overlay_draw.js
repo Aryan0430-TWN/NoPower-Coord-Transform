@@ -495,6 +495,35 @@ async function main() {
         assert.match(appJs, /applyNudgeToAllEntries/);
     });
 
+    await test('8.10 compareAffineTransforms computes shift/RMSE warning & GCP is collapsed advanced option w/ restore', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const bounds = { xMin: 0, yMin: 0, xMax: 1000, yMax: 700 };
+        const gcps = Georef.buildSheetFourCornerGCPs('B5989', bounds);
+        const aff = Georef.fitMercatorAffineFromGCPs(gcps);
+
+        const smallShift = Georef.offsetMercatorAffine(aff, 15, -8);
+        const cmpOk = Georef.compareAffineTransforms(aff, smallShift, bounds);
+        assert.ok(cmpOk);
+        assert.ok(Math.abs(cmpOk.centerShiftMeters - Math.hypot(15, 8)) < 0.2, `shift=${cmpOk.centerShiftMeters}`);
+        assert.ok(Math.abs(cmpOk.maxCornerShiftMeters - Math.hypot(15, 8)) < 0.2);
+        assert.equal(cmpOk.warning, false);
+        assert.equal(cmpOk.previewCornersLatLng.length, 4);
+
+        const bigShift = Georef.offsetMercatorAffine(aff, 60, 0);
+        const cmpWarn = Georef.compareAffineTransforms(aff, bigShift, bounds);
+        assert.equal(cmpWarn.warning, true);
+
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+        assert.match(html, /<details id="gcpAdvancedDetails" class="adv-details">/);
+        assert.match(html, /掃描歪斜圖/);
+        assert.match(html, /id="gcpPreviewBox"/);
+        assert.match(html, /id="btnGcpRestore"/);
+        assert.match(html, /id="btnRestoreSheetAlignTop"/);
+        assert.match(appJs, /restoreToSheetAlignWithNudge/);
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

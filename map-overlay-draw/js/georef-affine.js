@@ -533,6 +533,55 @@
         };
     }
 
+    function compareAffineTransforms(beforeAffine, afterAffine, pixelBounds) {
+        if (!beforeAffine || !beforeAffine.ok || !beforeAffine.matrix ||
+            !afterAffine || !afterAffine.ok || !afterAffine.matrix || !pixelBounds) {
+            return null;
+        }
+        const m1 = beforeAffine.matrix;
+        const m2 = afterAffine.matrix;
+        const refLat = Number.isFinite(afterAffine.meanLat)
+            ? afterAffine.meanLat
+            : (Number.isFinite(beforeAffine.meanLat) ? beforeAffine.meanLat : 25.0);
+        const cosLat = Math.max(0.1, Math.cos(refLat * Math.PI / 180));
+
+        const shiftAt = (px, py) => {
+            const dxM = ((m2.a * px + m2.b * py + m2.c) - (m1.a * px + m1.b * py + m1.c)) * cosLat;
+            const dyM = ((m2.d * px + m2.e * py + m2.f) - (m1.d * px + m1.e * py + m1.f)) * cosLat;
+            return { dxM, dyM, distM: Math.hypot(dxM, dyM) };
+        };
+
+        const { xMin, yMin, xMax, yMax } = pixelBounds;
+        const cx = (xMin + xMax) / 2;
+        const cy = (yMin + yMax) / 2;
+        const centerShift = shiftAt(cx, cy);
+        const cornerPixels = [
+            [xMin, yMax], // SW
+            [xMax, yMax], // SE
+            [xMax, yMin], // NE
+            [xMin, yMin]  // NW
+        ];
+        let maxCornerDist = 0;
+        const previewCornersLatLng = cornerPixels.map(([x, y]) => {
+            const s = shiftAt(x, y);
+            if (s.distM > maxCornerDist) maxCornerDist = s.distM;
+            const ll = pixelToWgs84(x, y, afterAffine);
+            return [ll.lat, ll.lng];
+        });
+        const afterRmse = Number(afterAffine.rmseMeters) || 0;
+        const maxCornerShiftMeters = Number(maxCornerDist.toFixed(2));
+        return {
+            beforeRmseMeters: Number(beforeAffine.rmseMeters) || 0,
+            afterRmseMeters: afterRmse,
+            dxMeters: Number(centerShift.dxM.toFixed(2)),
+            dyMeters: Number(centerShift.dyM.toFixed(2)),
+            centerShiftMeters: Number(centerShift.distM.toFixed(2)),
+            maxCornerShiftMeters,
+            warning: afterRmse > 5 || maxCornerShiftMeters > 40,
+            previewCornersLatLng
+        };
+    }
+
     function buildSheetFourCornerGCPs(sheetCode, pixelBounds) {
         const b = getTaipowerSheetBounds(sheetCode);
         if (!b || !pixelBounds) return null;
@@ -1136,6 +1185,7 @@
         pixelToWgs84,
         wgs84ToPixel,
         offsetMercatorAffine,
+        compareAffineTransforms,
         buildSheetFourCornerGCPs,
         computeMercatorOverlayTransform,
         buildVectorSvgMarkup,

@@ -148,6 +148,7 @@
                         </div>
                     </div>
                     <div id="alignInfoText" class="note-text">可拖放多張 DGN PDF 至地圖自動辨識圖號與主題。</div>
+                    <button type="button" id="btnRestoreSheetAlignTop" class="mini-btn btn-accent hidden" style="margin-top:4px;">↩ 還原四角對位＋方向鍵微調</button>
                 </div>
 
                 <div class="panel-section">
@@ -177,15 +178,14 @@
                 </div>
 
                 <div class="panel-section">
-                    <button type="button" id="btnStartGcp" class="pill-btn full-width">🎯 人工控制點校正 (≥3 點仿射)</button>
-                    <div id="gcpQuickBar" class="gcp-quick-bar hidden">
-                        <div class="note-text" id="gcpModeHint">請在 PDF 預覽點選圖上位置，再點選地圖對應位置。</div>
-                        <div class="row-actions">
-                            <button type="button" id="btnApplyGcp" class="mini-btn btn-accent">套用校正</button>
-                            <button type="button" id="btnResetGcp" class="mini-btn">重設</button>
-                            <button type="button" id="btnCloseGcp" class="mini-btn">關閉</button>
+                    <details id="gcpAdvancedDetails" class="adv-details">
+                        <summary>⚙️ 進階校正（僅適用掃描歪斜圖）</summary>
+                        <p class="note-text" style="margin-top:6px;">一般向量圖資預設使用上方「四角對位＋方向鍵微調」即可精準貼合；僅掃描紙圖歪斜或縮放失真時才需使用。</p>
+                        <div class="row-actions" style="margin-top:6px;">
+                            <button type="button" id="btnStartGcp" class="pill-btn flex-1">🎯 人工控制點校正 (≥3 點)</button>
+                            <button type="button" id="btnRestoreSheetAlign" class="mini-btn hidden">↩ 還原四角對位</button>
                         </div>
-                    </div>
+                    </details>
                 </div>
 
                 <div class="panel-section">
@@ -206,7 +206,7 @@
             <!-- Interactive GCP Source PDF Picker Drawer (shown only during ≥3-point calibration) -->
             <div id="gcpDrawer" class="gcp-drawer glass-surface hidden" aria-label="人工控制點校正工作區">
                 <div class="panel-head-row">
-                    <strong>🎯 控制點校正（≥3 點仿射）</strong>
+                    <strong>🎯 進階：控制點校正（適用掃描歪斜圖）</strong>
                     <span id="gcpRmseBadge" class="badge">0 點</span>
                 </div>
                 <p class="note-text" id="gcpStepHint">步驟 1：在下圖點選一個特徵點（如十字路口或圖格角點），再點右側/下方地圖對應位置。</p>
@@ -214,8 +214,10 @@
                     <canvas id="gcpPdfCanvas" class="gcp-pdf-canvas"></canvas>
                 </div>
                 <div id="gcpList" class="gcp-list"></div>
+                <div id="gcpPreviewBox" class="gcp-preview-box hidden"></div>
                 <div class="row-actions" style="margin-top:6px;">
                     <button type="button" id="btnGcpSolve" class="pill-btn pill-accent">套用仿射校正</button>
+                    <button type="button" id="btnGcpRestore" class="pill-btn hidden">↩ 還原四角對位</button>
                     <button type="button" id="btnGcpClear" class="pill-btn">清除控制點</button>
                     <button type="button" id="btnGcpDone" class="pill-btn">結束校正</button>
                 </div>
