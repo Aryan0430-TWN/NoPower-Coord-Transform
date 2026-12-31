@@ -463,6 +463,38 @@ async function main() {
         assert.match(appJs, /updateEraserTrail/);
     });
 
+    await test('8.9 offsetMercatorAffine shifts accurately by meters and cross D-pad UI/persistence configured', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const gcps = Georef.buildSheetFourCornerGCPs('B5989', { xMin: 0, yMin: 0, xMax: 1000, yMax: 700 });
+        const aff = Georef.fitMercatorAffineFromGCPs(gcps);
+        const p0 = Georef.pixelToWgs84(500, 350, aff);
+
+        const shifted = Georef.offsetMercatorAffine(aff, 10, -5);
+        const p1 = Georef.pixelToWgs84(500, 350, shifted);
+        const dist = DrawMod.computePolylineLengthMeters([[p0.lat, p0.lng], [p1.lat, p1.lng]]);
+        assert.ok(p1.lng > p0.lng, 'dx=+10 should shift East');
+        assert.ok(p1.lat < p0.lat, 'dy=-5 should shift South');
+        assert.ok(Math.abs(dist - Math.hypot(10, 5)) < 0.5, `expected ~11.18m, got ${dist}`);
+
+        const reset = Georef.offsetMercatorAffine(aff, 0, 0);
+        const pBack = Georef.pixelToWgs84(500, 350, reset);
+        assert.ok(Math.abs(pBack.lat - p0.lat) < 1e-7);
+        assert.ok(Math.abs(pBack.lng - p0.lng) < 1e-7);
+
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+        assert.match(html, /id="btnNudgeUp"/);
+        assert.match(html, /id="btnNudgeDown"/);
+        assert.match(html, /id="btnNudgeLeft"/);
+        assert.match(html, /id="btnNudgeRight"/);
+        assert.match(html, /id="btnNudgeReset"/);
+        assert.match(html, /id="nudgeOffsetText"/);
+        assert.match(html, /js-nudge-step/);
+        assert.match(appJs, /nudgeOffset/);
+        assert.match(appJs, /applyNudgeToAllEntries/);
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

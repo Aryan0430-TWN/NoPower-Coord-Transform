@@ -129,6 +129,24 @@
                         <input type="text" id="sheetCodeInput" class="input-sm flex-1 mono" placeholder="例：B5989" maxlength="5">
                         <button type="button" id="btnApplySheet" class="mini-btn btn-accent">套用對位</button>
                     </div>
+                    <div class="nudge-box" aria-label="手動微調疊圖位置">
+                        <div class="nudge-meta">
+                            <div class="nudge-steps" role="group" aria-label="微調步進">
+                                <button type="button" class="mini-btn js-nudge-step active" data-step="1">1m</button>
+                                <button type="button" class="mini-btn js-nudge-step" data-step="5">5m</button>
+                                <button type="button" class="mini-btn js-nudge-step" data-step="10">10m</button>
+                            </div>
+                            <div id="nudgeOffsetText" class="mono nudge-offset">dx: 0m, dy: 0m</div>
+                            <div class="note-text">點按或按住方向鍵連續微調</div>
+                        </div>
+                        <div class="nudge-dpad" role="group" aria-label="方向微調鍵">
+                            <button type="button" id="btnNudgeUp" class="nudge-btn nudge-up" data-dx="0" data-dy="1" title="向北微調" aria-label="向上微調（北）">↑</button>
+                            <button type="button" id="btnNudgeLeft" class="nudge-btn nudge-left" data-dx="-1" data-dy="0" title="向西微調" aria-label="向左微調（西）">←</button>
+                            <button type="button" id="btnNudgeReset" class="nudge-btn nudge-center" title="偏移量歸零" aria-label="歸零">0</button>
+                            <button type="button" id="btnNudgeRight" class="nudge-btn nudge-right" data-dx="1" data-dy="0" title="向東微調" aria-label="向右微調（東）">→</button>
+                            <button type="button" id="btnNudgeDown" class="nudge-btn nudge-down" data-dx="0" data-dy="-1" title="向南微調" aria-label="向下微調（南）">↓</button>
+                        </div>
+                    </div>
                     <div id="alignInfoText" class="note-text">可拖放多張 DGN PDF 至地圖自動辨識圖號與主題。</div>
                 </div>
 

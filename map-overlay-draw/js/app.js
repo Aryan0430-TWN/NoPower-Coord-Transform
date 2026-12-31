@@ -15,7 +15,26 @@
     const THEME_PREFS_STORAGE_KEY = 'nopower_overlay_theme_prefs';
     const SHEET_LIMIT_STORAGE_KEY = 'nopower_overlay_max_sheets';
     const GRID_WEIGHT_STORAGE_KEY = 'nopower_overlay_grid_weight';
+    const NUDGE_STORAGE_KEY = 'nopower_overlay_nudge';
     const LIGHT_BASEMAP_KEYS = new Set(['emap_gray', 'osm_light', 'esri_gray', 'positron', 'positron_nolabels']);
+
+    function loadStoredNudgeState() {
+        try {
+            const raw = localStorage.getItem(NUDGE_STORAGE_KEY);
+            if (!raw) return { dx: 0, dy: 0, step: 1 };
+            const parsed = JSON.parse(raw);
+            const dx = Number(parsed && parsed.dx);
+            const dy = Number(parsed && parsed.dy);
+            const step = Number(parsed && parsed.step);
+            return {
+                dx: Number.isFinite(dx) ? Number(dx.toFixed(2)) : 0,
+                dy: Number.isFinite(dy) ? Number(dy.toFixed(2)) : 0,
+                step: Number.isFinite(step) && step > 0 ? step : 1
+            };
+        } catch (e) {
+            return { dx: 0, dy: 0, step: 1 };
+        }
+    }
 
     function loadStoredGridWeight() {
         try {
@@ -56,6 +75,8 @@
         return base;
     }
 
+    const _initialNudge = loadStoredNudgeState();
+
     const state = {
         map: null,
         baseLayers: {},
@@ -75,6 +96,8 @@
         cropInnerGrid: true, // Always forced on for accurate 8x5 alignment
         showGrid: true,
         gridWeightScale: loadStoredGridWeight(),
+        nudgeOffset: { dx: _initialNudge.dx, dy: _initialNudge.dy },
+        nudgeStepMeters: _initialNudge.step,
         sheetCode: null,
         // Rectangle selection & Bookmarklet batch state
         rectSelectMode: false,
@@ -145,6 +168,7 @@
 
     function saveDraftConfig() {
         persistThemePrefs();
+        persistNudgeState();
         const keySheet = state.sheetCode || (getActiveEntry() && getActiveEntry().sheetCode);
         if (!keySheet) return;
         try {
@@ -161,6 +185,8 @@
                 invertForDarkMap: state.invertForDarkMap,
                 cropInnerGrid: true,
                 gridWeightScale: state.gridWeightScale,
+                nudgeOffset: { ...state.nudgeOffset },
+                nudgeStepMeters: state.nudgeStepMeters,
                 basemap: state.activeBaseKey,
                 themePrefs: state.themePrefs,
                 selectedSheets: state.selectedSheets,
@@ -172,6 +198,75 @@
                 }
             }));
         } catch (e) { /* ignore quota */ }
+    }
+
+    function formatOffsetVal(v) {
+        const n = Number(v) || 0;
+        if (Math.abs(n) < 0.005) return '0';
+        const s = Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
+        return n > 0 ? `+${s}` : s;
+    }
+
+    function updateNudgeUi() {
+        const txt = $('nudgeOffsetText');
+        if (txt) {
+            txt.textContent = `dx: ${formatOffsetVal(state.nudgeOffset.dx)}m, dy: ${formatOffsetVal(state.nudgeOffset.dy)}m`;
+        }
+        document.querySelectorAll('.js-nudge-step').forEach(btn => {
+            btn.classList.toggle('active', Number(btn.dataset.step) === Number(state.nudgeStepMeters));
+        });
+    }
+
+    function applyNudgeToAllEntries() {
+        for (const entry of state.layerEntries.values()) {
+            if (!entry.baseAffine || !entry.baseAffine.ok) continue;
+            entry.activeAffine = Georef.offsetMercatorAffine(
+                entry.baseAffine,
+                state.nudgeOffset.dx,
+                state.nudgeOffset.dy
+            );
+            if (entry.overlayLayer && typeof entry.overlayLayer.setBounds === 'function' && entry.sourceCanvas) {
+                const useCrop = entry.detectedGrid && entry.detectedGrid.detected &&
+                    entry.activeAffine.method === 'sheet_four_corner_affine';
+                const cropBounds = useCrop ? entry.detectedGrid.pixelBounds : null;
+                const xform = Georef.computeMercatorOverlayTransform(
+                    entry.sourceCanvas.width,
+                    entry.sourceCanvas.height,
+                    entry.activeAffine,
+                    cropBounds,
+                    2400
+                );
+                entry.overlayBounds = xform.wgs84Bounds;
+                entry.overlayLayer.setBounds(xform.wgs84Bounds);
+            }
+        }
+        updateNudgeUi();
+        updateStatusSummary();
+    }
+
+    function persistNudgeState() {
+        try {
+            localStorage.setItem(NUDGE_STORAGE_KEY, JSON.stringify({
+                dx: state.nudgeOffset.dx,
+                dy: state.nudgeOffset.dy,
+                step: state.nudgeStepMeters
+            }));
+        } catch (e) { /* ignore quota */ }
+    }
+
+    function setNudgeOffset(dx, dy, persist = true) {
+        const ndx = Number((Number(dx) || 0).toFixed(2));
+        const ndy = Number((Number(dy) || 0).toFixed(2));
+        state.nudgeOffset = { dx: Object.is(ndx, -0) ? 0 : ndx, dy: Object.is(ndy, -0) ? 0 : ndy };
+        applyNudgeToAllEntries();
+        if (persist) {
+            persistNudgeState();
+            saveDraftConfig();
+        }
+    }
+
+    function nudgeBy(ddx, ddy, persist = true) {
+        setNudgeOffset(state.nudgeOffset.dx + ddx, state.nudgeOffset.dy + ddy, persist);
     }
 
     function setGridWeightScale(val, persist = true) {
@@ -208,6 +303,17 @@
                 state.renderMode = cfg.renderMode;
                 $('renderModeSelect').value = cfg.renderMode;
             }
+            if (cfg.nudgeOffset && typeof cfg.nudgeOffset === 'object') {
+                const dx = Number(cfg.nudgeOffset.dx);
+                const dy = Number(cfg.nudgeOffset.dy);
+                if (Number.isFinite(dx) && Number.isFinite(dy)) {
+                    state.nudgeOffset = { dx: Number(dx.toFixed(2)), dy: Number(dy.toFixed(2)) };
+                }
+            }
+            if (Number.isFinite(Number(cfg.nudgeStepMeters)) && Number(cfg.nudgeStepMeters) > 0) {
+                state.nudgeStepMeters = Number(cfg.nudgeStepMeters);
+            }
+            updateNudgeUi();
             if (cfg.themePrefs && typeof cfg.themePrefs === 'object') {
                 for (const t of Catalog.getAllThemes()) {
                     const p = cfg.themePrefs[t.id];
@@ -1233,7 +1339,8 @@
         const gcps = Georef.buildSheetFourCornerGCPs(code, pixBounds);
         const aff = Georef.fitMercatorAffineFromGCPs(gcps);
         if (!aff.ok) { showToast(aff.error); return false; }
-        entry.activeAffine = aff;
+        entry.baseAffine = aff;
+        entry.activeAffine = Georef.offsetMercatorAffine(aff, state.nudgeOffset.dx, state.nudgeOffset.dy);
         renderLayerEntry(entry, fitMap);
         return true;
     }
@@ -1298,6 +1405,7 @@
             highResCanvas: null,
             vectorData,
             detectedGrid: detected,
+            baseAffine: null,
             activeAffine: null,
             overlayLayer: null,
             svgEl: null,
@@ -1574,6 +1682,19 @@
             setGridWeightScale(cfg.gridWeightScale, false);
             hasCfg = true;
         }
+        if (cfg.nudgeOffset && typeof cfg.nudgeOffset === 'object') {
+            const dx = Number(cfg.nudgeOffset.dx);
+            const dy = Number(cfg.nudgeOffset.dy);
+            if (Number.isFinite(dx) && Number.isFinite(dy)) {
+                setNudgeOffset(dx, dy, false);
+                hasCfg = true;
+            }
+        }
+        if (Number.isFinite(Number(cfg.nudgeStepMeters)) && Number(cfg.nudgeStepMeters) > 0) {
+            state.nudgeStepMeters = Number(cfg.nudgeStepMeters);
+            updateNudgeUi();
+            hasCfg = true;
+        }
         if (typeof cfg.basemap === 'string' && state.baseLayers[cfg.basemap]) {
             setActiveBasemap(cfg.basemap, false);
             hasCfg = true;
@@ -1755,6 +1876,8 @@
                 renderMode: state.renderMode,
                 cropInnerGrid: true,
                 gridWeightScale: state.gridWeightScale,
+                nudgeOffset: { ...state.nudgeOffset },
+                nudgeStepMeters: state.nudgeStepMeters,
                 transparentWhite: state.transparentWhite,
                 invertForDarkMap: state.invertForDarkMap,
                 basemap: state.activeBaseKey,
@@ -1800,6 +1923,59 @@
         });
 
         $('btnApplySheet').addEventListener('click', () => alignToSheetCode($('sheetCodeInput').value, true));
+        document.querySelectorAll('.js-nudge-step').forEach(btn => {
+            btn.addEventListener('click', () => {
+                state.nudgeStepMeters = Number(btn.dataset.step) || 1;
+                updateNudgeUi();
+                saveDraftConfig();
+            });
+        });
+        $('btnNudgeReset').addEventListener('click', () => {
+            setNudgeOffset(0, 0, true);
+            showToast('微調偏移量已歸零');
+        });
+        ['btnNudgeUp', 'btnNudgeDown', 'btnNudgeLeft', 'btnNudgeRight'].forEach(id => {
+            const btn = $(id);
+            if (!btn) return;
+            const dirX = Number(btn.dataset.dx) || 0;
+            const dirY = Number(btn.dataset.dy) || 0;
+            let holdDelayTimer = null;
+            let holdInterval = null;
+            let holding = false;
+
+            const stopHold = () => {
+                if (!holding) return;
+                holding = false;
+                clearTimeout(holdDelayTimer);
+                clearInterval(holdInterval);
+                holdDelayTimer = null;
+                holdInterval = null;
+                saveDraftConfig();
+            };
+
+            btn.addEventListener('pointerdown', (e) => {
+                if (e.button !== undefined && e.button !== 0) return;
+                e.preventDefault();
+                stopHold();
+                holding = true;
+                nudgeBy(dirX * state.nudgeStepMeters, dirY * state.nudgeStepMeters, false);
+                holdDelayTimer = setTimeout(() => {
+                    holdInterval = setInterval(() => {
+                        nudgeBy(dirX * state.nudgeStepMeters, dirY * state.nudgeStepMeters, false);
+                    }, 90);
+                }, 320);
+            });
+            btn.addEventListener('pointerup', stopHold);
+            btn.addEventListener('pointercancel', stopHold);
+            btn.addEventListener('pointerleave', stopHold);
+            btn.addEventListener('blur', stopHold);
+            btn.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    nudgeBy(dirX * state.nudgeStepMeters, dirY * state.nudgeStepMeters, true);
+                }
+            });
+        });
         $('btnFitOverlay').addEventListener('click', () => {
             if (state.layerEntries.size > 0) fitToAllEntries();
             else if (state.sheetCode) alignToSheetCode(state.sheetCode, true);
@@ -1949,7 +2125,8 @@
             if (!entry) return;
             const aff = Georef.fitMercatorAffineFromGCPs(state.gcpPairs);
             if (!aff.ok) { showToast(aff.error); return; }
-            entry.activeAffine = aff;
+            entry.baseAffine = aff;
+            entry.activeAffine = Georef.offsetMercatorAffine(aff, state.nudgeOffset.dx, state.nudgeOffset.dy);
             renderLayerEntry(entry, false);
             redrawGcpCanvasAndPins();
             showToast(`✅ 仿射校正完成（${aff.pointCount} 點，RMSE ${aff.rmseMeters}m）`);
@@ -2122,6 +2299,7 @@
         syncEraserControlsUi();
         setMaxSheetsPerBatch(state.maxSheetsPerBatch, false);
         setGridWeightScale(state.gridWeightScale, false);
+        updateNudgeUi();
         const loaded = await tryLoadPrivateFromQuery();
         if (!loaded) {
             state.sheetCode = 'B5989';

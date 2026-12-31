@@ -492,6 +492,7 @@
                 ? 'sheet_four_corner_affine'
                 : 'manual_gcp_affine',
             matrix,
+            meanLat: Number(meanLat.toFixed(6)),
             pointCount: pts.length,
             residuals,
             rmseMeters: Number(Math.sqrt(sumSq / pts.length).toFixed(3)),
@@ -503,6 +504,33 @@
         const m = affineResult && affineResult.matrix;
         if (!m) return null;
         return mercatorToWgs84(m.a * px + m.b * py + m.c, m.d * px + m.e * py + m.f);
+    }
+
+    function offsetMercatorAffine(affineResult, dxMeters, dyMeters) {
+        if (!affineResult || !affineResult.ok || !affineResult.matrix) return affineResult;
+        const dx = Number((Number(dxMeters) || 0).toFixed(2));
+        const dy = Number((Number(dyMeters) || 0).toFixed(2));
+        let refLat = 25.0;
+        if (Number.isFinite(affineResult.meanLat)) {
+            refLat = affineResult.meanLat;
+        } else if (Array.isArray(affineResult.gcps) && affineResult.gcps.length > 0) {
+            const validLats = affineResult.gcps.map(g => Number(g.lat)).filter(Number.isFinite);
+            if (validLats.length > 0) {
+                refLat = validLats.reduce((a, b) => a + b, 0) / validLats.length;
+            }
+        }
+        const cosLat = Math.max(0.1, Math.cos(refLat * Math.PI / 180));
+        const dMx = dx / cosLat;
+        const dMy = dy / cosLat;
+        return {
+            ...affineResult,
+            matrix: {
+                ...affineResult.matrix,
+                c: affineResult.matrix.c + dMx,
+                f: affineResult.matrix.f + dMy
+            },
+            offsetMeters: { dx, dy }
+        };
     }
 
     function buildSheetFourCornerGCPs(sheetCode, pixelBounds) {
@@ -1107,6 +1135,7 @@
         invertAffineMatrix,
         pixelToWgs84,
         wgs84ToPixel,
+        offsetMercatorAffine,
         buildSheetFourCornerGCPs,
         computeMercatorOverlayTransform,
         buildVectorSvgMarkup,
