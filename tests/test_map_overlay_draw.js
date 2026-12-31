@@ -235,28 +235,29 @@ async function main() {
         assert.equal(es.getStrokes().length, 1);
     });
 
-    await test('7.4 Light basemaps (EMAP01 default, OSM muted, Esri gray, Positron w/ optional key) configured with persistence', () => {
+    await test('7.4 Basemap selector keeps exact 6 options (emap_gray default) and removes 5 deprecated options + CARTO key UI', () => {
         const fs = require('fs');
         const path = require('path');
         const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
         const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
 
+        // 6 retained basemaps
         assert.match(html, /<option value="emap_gray" selected>/);
-        assert.match(html, /<option value="osm_light">/);
-        assert.match(html, /<option value="esri_gray">/);
-        assert.match(html, /<option value="positron">/);
-        assert.match(html, /<option value="positron_nolabels">/);
+        assert.match(html, /<option value="emap">/);
+        assert.match(html, /<option value="rudy">/);
+        assert.match(html, /<option value="gmap">/);
+        assert.match(html, /<option value="gsat">/);
+        assert.match(html, /<option value="osm">/);
 
+        // 5 removed basemaps and CARTO API key UI
+        for (const removed of ['osm_light', 'esri_gray', 'positron', 'positron_nolabels', 'ghyb']) {
+            assert.doesNotMatch(html, new RegExp(`value="${removed}"`));
+            assert.doesNotMatch(appJs, new RegExp(`\\b${removed}\\s*:`));
+        }
+        assert.doesNotMatch(html, /cartoKeyRow|cartoApiKeyInput|btnSaveCartoKey/);
+        assert.doesNotMatch(appJs, /cartoKeyRow|cartoApiKeyInput|btnSaveCartoKey|CARTO_KEY_STORAGE_KEY/);
         assert.match(appJs, /wmts\.nlsc\.gov\.tw\/wmts\/EMAP01\//);
-        assert.match(appJs, /tile-muted-light/);
-        assert.match(appJs, /World_Light_Gray_Base/);
-        assert.match(appJs, /basemaps\.cartocdn\.com\/\$\{style\}\/\{z\}\/\{x\}\/\{y\}\{r\}\.png/);
-        assert.match(appJs, /light_all/);
-        assert.match(appJs, /light_nolabels/);
-        assert.match(appJs, /© OpenStreetMap/);
-        assert.match(appJs, /© CARTO/);
         assert.match(appJs, /nopower_overlay_basemap/);
-        assert.match(appJs, /nopower_overlay_carto_key/);
     });
 
     await test('8.1 wgs84ToTwd67 round-trip (<0.1m) & findTaipowerSheetsInWgs84Bounds finds neighbors w/ cap', () => {
@@ -549,9 +550,51 @@ async function main() {
         assert.match(svgRes.markup, /stroke-width="1\.35"/);
 
         const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
-        assert.match(html, /js\/app\.js\?v=20261231a/);
-        assert.match(html, /styles\.css\?v=20261231a/);
+        assert.match(html, /js\/app\.js\?v=20261231b/);
+        assert.match(html, /styles\.css\?v=20261231b/);
         assert.match(html, /id="btnClosePanel"/);
+    });
+
+    await test('8.12 Bookmarklet single-ZIP packing round-trip, JS syntax, progress/failure UI, and Chrome insecure-content guide', async () => {
+        const fs = require('fs');
+        const path = require('path');
+        const e1 = { path: 'B5989/高低壓管路圖.pdf', bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x34, 0x0A, 1, 2, 3]) };
+        const e2 = { path: 'B5990/高壓地下線路圖.pdf', bytes: new Uint8Array([0x25, 0x50, 0x44, 0x46, 0x2D, 0x31, 0x2E, 0x37, 0x0A, 9, 8, 7, 6]) };
+        const zipBytes = BookmarkletMod.buildStoreZipBytes([e1, e2]);
+        assert.ok(zipBytes instanceof Uint8Array && zipBytes.length > 80);
+
+        const extracted = await BookmarkletMod.extractZipEntries(zipBytes.buffer);
+        assert.equal(extracted.length, 2);
+        assert.equal(extracted[0].path, e1.path);
+        assert.deepEqual(Array.from(extracted[0].bytes), Array.from(e1.bytes));
+        assert.equal(extracted[1].path, e2.path);
+        assert.deepEqual(Array.from(extracted[1].bytes), Array.from(e2.bytes));
+
+        const manifest = BookmarkletMod.buildDownloadManifest(['B5989', 'B5990'], ['conduit', 'hv_ug'], Catalog);
+        const bmCode = BookmarkletMod.buildBookmarkletCode({ jobs: manifest.jobs, maxSheets: 10 });
+        assert.ok(bmCode.startsWith('javascript:'));
+        // Ensure generated bookmarklet compiles with zero syntax errors
+        const fn = new Function(bmCode.slice('javascript:'.length));
+        assert.equal(typeof fn, 'function');
+
+        assert.match(bmCode, /npbm-zip/);
+        assert.match(bmCode, /npbm-bar/);
+        assert.match(bmCode, /npbm-fail-box/);
+        assert.match(bmCode, /npbm-retry/);
+        assert.match(bmCode, /JSZip/);
+        assert.match(bmCode, /67324752/);
+        assert.match(bmCode, /不安全內容/);
+        assert.match(bmCode, /允許/);
+
+        const guideText = BookmarkletMod.getUsageGuideLines().join('\n');
+        assert.match(guideText, /單一 ZIP/);
+        assert.match(guideText, /不安全內容/);
+        assert.match(guideText, /允許/);
+
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+        assert.match(html, /accept="\.pdf,\.zip/);
+        assert.match(appJs, /extractZipEntries/);
     });
 
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);

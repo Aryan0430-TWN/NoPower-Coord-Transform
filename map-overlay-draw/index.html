@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=20261231a">
+    <link rel="stylesheet" href="styles.css?v=20261231b">
 </head>
 
 <body>
@@ -47,7 +47,7 @@
         <!-- Full-Bleed Real Leaflet Map -->
         <main class="map-workspace">
             <div id="leafletMap" class="leaflet-map-el" aria-label="公司圖資疊圖與繪圖地圖"></div>
-            <div id="dropOverlay" class="drop-overlay hidden">放開以匯入多張圖資 PDF（自動辨識圖號與主題）</div>
+            <div id="dropOverlay" class="drop-overlay hidden">放開以匯入圖資 PDF 或批次 .zip 包（自動辨識圖號與主題）</div>
             <svg id="eraserPreviewSvg" class="eraser-preview-svg hidden" aria-hidden="true">
                 <path id="eraserTrailPath" fill="none" stroke="rgba(244, 114, 182, 0.42)" stroke-linecap="round" stroke-linejoin="round"></path>
                 <circle id="eraserCursorCircle" cx="-100" cy="-100" r="9" fill="rgba(244, 114, 182, 0.28)" stroke="rgba(236, 72, 153, 0.88)" stroke-width="1.6" stroke-dasharray="4 3"></circle>
@@ -160,24 +160,12 @@
                     </div>
                     <select id="basemapSelect" class="input-full">
                         <option value="emap_gray" selected>國土測繪電子地圖（灰階・推薦）</option>
-                        <option value="osm_light">OSM 淡灰低調版（免金鑰）</option>
-                        <option value="esri_gray">Esri 淺灰簡圖（免金鑰）</option>
-                        <option value="positron">CartoDB Positron 淺色（需免費 Key）</option>
-                        <option value="positron_nolabels">CartoDB Positron 無標籤（需免費 Key）</option>
                         <option value="emap">國土測繪通用電子地圖</option>
                         <option value="rudy">魯地圖 (MOI.OSM)</option>
                         <option value="gmap">Google 街道圖</option>
                         <option value="gsat">Google 衛星影像</option>
-                        <option value="ghyb">Google 混合圖</option>
                         <option value="osm">OpenStreetMap</option>
                     </select>
-                    <div id="cartoKeyRow" class="hidden">
-                        <div class="note-text">CARTO 圖磚自 2026/08 起需免費 Key（carto.com/basemaps/apikey），未填將顯示浮水印。</div>
-                        <div class="input-row">
-                            <input type="password" id="cartoApiKeyInput" class="input-sm flex-1" placeholder="選填 CARTO Basemaps API Key">
-                            <button type="button" id="btnSaveCartoKey" class="mini-btn">套用</button>
-                        </div>
-                    </div>
                 </div>
 
                 <div class="panel-section">
@@ -350,16 +338,16 @@
                 </div>
 
                 <div class="modal-section">
-                    <h3>4. 多檔／歸檔資料夾匯入</h3>
-                    <p class="note-text">支援路徑命名 <code>圖號/主題.pdf</code> 或檔名 <code>圖號_主題.pdf</code>；也可直接將多張 PDF 拖放到地圖上。</p>
+                    <h3>4. 多檔／歸檔資料夾／ZIP 匯入</h3>
+                    <p class="note-text">支援直接匯入書籤下載的 <code>.zip</code> 打包檔、歸檔資料夾（<code>圖號/主題.pdf</code>）或多張 PDF（<code>圖號_主題.pdf</code>）；也可直接拖放到地圖上。</p>
                     <div class="row-actions" style="margin-top:6px;">
                         <label class="pill-btn pill-accent file-btn">
                             📂 匯入歸檔資料夾
                             <input type="file" id="archiveFolderInput" webkitdirectory multiple hidden>
                         </label>
                         <label class="pill-btn file-btn">
-                            📄 多檔匯入 PDF
-                            <input type="file" id="batchMultiPdfInput" accept=".pdf,.json,.geojson" multiple hidden>
+                            📄 多檔／ZIP 匯入
+                            <input type="file" id="batchMultiPdfInput" accept=".pdf,.zip,.json,.geojson" multiple hidden>
                         </label>
                     </div>
                     <div id="batchImportStatus" class="note-text" style="margin-top:6px;"></div>
@@ -380,10 +368,10 @@
 
                 <div class="modal-section">
                     <h3>方式 A：本機檔案匯入</h3>
-                    <p class="note-text">選擇 A1 公司圖資 PDF（自動偵測檔名中的圖號如 <code>B5989</code> 與主題圖層）或 <code>.geojson</code> / <code>.json</code> 設定檔，全程留在本機記憶體。</p>
+                    <p class="note-text">選擇 A1 公司圖資 PDF／批次 <code>.zip</code>（自動偵測檔名中的圖號如 <code>B5989</code> 與主題圖層）或 <code>.geojson</code> / <code>.json</code> 設定檔，全程留在本機記憶體。</p>
                     <label class="pill-btn pill-accent file-btn" style="margin-top:6px;">
-                        選擇本機 PDF / GeoJSON / 設定檔
-                        <input type="file" id="privateFileInput" accept=".pdf,.geojson,.json" multiple hidden>
+                        選擇本機 PDF / ZIP / GeoJSON / 設定檔
+                        <input type="file" id="privateFileInput" accept=".pdf,.zip,.geojson,.json" multiple hidden>
                     </label>
                     <div id="privateFileStatus" class="note-text" style="margin-top:6px;"></div>
                 </div>
@@ -424,20 +412,20 @@
     </script>
     <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.min.js" onerror="window.__proj4FallbackGuard()"></script>
     <script>window.__proj4FallbackGuard();</script>
-    <script src="../core.js?v=20261231a"></script>
+    <script src="../core.js?v=20261231b"></script>
 
     <!-- Leaflet & PDF.js -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 
     <!-- Prototype UMD Modules -->
-    <script src="js/georef-affine.js?v=20261231a"></script>
-    <script src="js/layer-catalog.js?v=20261231a"></script>
-    <script src="js/eraser-manager.js?v=20261231a"></script>
-    <script src="js/bookmarklet-builder.js?v=20261231a"></script>
-    <script src="js/draw-manager.js?v=20261231a"></script>
-    <script src="js/private-loader.js?v=20261231a"></script>
-    <script src="js/app.js?v=20261231a"></script>
+    <script src="js/georef-affine.js?v=20261231b"></script>
+    <script src="js/layer-catalog.js?v=20261231b"></script>
+    <script src="js/eraser-manager.js?v=20261231b"></script>
+    <script src="js/bookmarklet-builder.js?v=20261231b"></script>
+    <script src="js/draw-manager.js?v=20261231b"></script>
+    <script src="js/private-loader.js?v=20261231b"></script>
+    <script src="js/app.js?v=20261231b"></script>
 </body>
 
 </html>

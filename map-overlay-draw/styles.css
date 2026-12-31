@@ -158,7 +158,6 @@ html, body {
     z-index: 1;
 }
 .leaflet-map-el.light-basemap-bg { background: #f4f5f7; }
-.tile-muted-light { filter: grayscale(100%) brightness(1.09) contrast(0.78) opacity(0.62); }
 
 /* Floating Overlay Control Card */
 .overlay-panel {

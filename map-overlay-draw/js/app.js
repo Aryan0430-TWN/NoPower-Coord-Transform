@@ -11,12 +11,11 @@
     const PDFJS_WORKER_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     const PREVIEW_MAX_DIM = 2200;
     const BASEMAP_STORAGE_KEY = 'nopower_overlay_basemap';
-    const CARTO_KEY_STORAGE_KEY = 'nopower_overlay_carto_key';
     const THEME_PREFS_STORAGE_KEY = 'nopower_overlay_theme_prefs';
     const SHEET_LIMIT_STORAGE_KEY = 'nopower_overlay_max_sheets';
     const GRID_WEIGHT_STORAGE_KEY = 'nopower_overlay_grid_weight';
     const NUDGE_STORAGE_KEY = 'nopower_overlay_nudge';
-    const LIGHT_BASEMAP_KEYS = new Set(['emap_gray', 'osm_light', 'esri_gray', 'positron', 'positron_nolabels']);
+    const LIGHT_BASEMAP_KEYS = new Set(['emap_gray']);
 
     function loadStoredNudgeState() {
         try {
@@ -391,20 +390,6 @@
         return arr;
     }
 
-    function getStoredCartoKey() {
-        try {
-            return String(localStorage.getItem(CARTO_KEY_STORAGE_KEY) || '').trim();
-        } catch (e) {
-            return '';
-        }
-    }
-
-    function buildCartoTileUrl(style) {
-        const base = `https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`;
-        const key = getStoredCartoKey();
-        return key ? `${base}?key=${encodeURIComponent(key)}` : base;
-    }
-
     function setActiveBasemap(key, persist = true) {
         if (!key || !state.baseLayers[key]) return;
         if (state.map) {
@@ -422,8 +407,6 @@
         if (sel) sel.value = key;
         const mapEl = $('leafletMap');
         if (mapEl) mapEl.classList.toggle('light-basemap-bg', LIGHT_BASEMAP_KEYS.has(key));
-        const cartoRow = $('cartoKeyRow');
-        if (cartoRow) cartoRow.classList.toggle('hidden', key !== 'positron' && key !== 'positron_nolabels');
         if (persist) {
             try { localStorage.setItem(BASEMAP_STORAGE_KEY, key); } catch (e) { /* ignore */ }
         }
@@ -441,18 +424,6 @@
             emap_gray: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP01/default/GoogleMapsCompatible/{z}/{y}/{x}', {
                 attribution: '© 內政部國土測繪中心', maxZoom: 21, maxNativeZoom: 20
             }),
-            osm_light: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
-                attribution: '© OpenStreetMap contributors', className: 'tile-muted-light', maxZoom: 21, maxNativeZoom: 19
-            }),
-            esri_gray: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
-                attribution: '© Esri, HERE, Garmin, © OpenStreetMap contributors', maxZoom: 21, maxNativeZoom: 16
-            }),
-            positron: L.tileLayer(buildCartoTileUrl('light_all'), {
-                attribution: '© OpenStreetMap contributors © CARTO', subdomains: 'abcd', maxZoom: 21, maxNativeZoom: 20
-            }),
-            positron_nolabels: L.tileLayer(buildCartoTileUrl('light_nolabels'), {
-                attribution: '© OpenStreetMap contributors © CARTO', subdomains: 'abcd', maxZoom: 21, maxNativeZoom: 20
-            }),
             emap: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', {
                 attribution: '© 內政部國土測繪中心', maxZoom: 21, maxNativeZoom: 20
             }),
@@ -465,16 +436,11 @@
             gsat: L.tileLayer('https://mt1.google.com/vt/lyrs=s&x={x}&y={y}&z={z}', {
                 attribution: '© Google Maps', maxZoom: 21, maxNativeZoom: 20
             }),
-            ghyb: L.tileLayer('https://mt1.google.com/vt/lyrs=y&x={x}&y={y}&z={z}', {
-                attribution: '© Google Maps', maxZoom: 21, maxNativeZoom: 20
-            }),
             osm: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
                 attribution: '© OpenStreetMap contributors', maxZoom: 21, maxNativeZoom: 19
             })
         };
         state.map = map;
-        const keyInput = $('cartoApiKeyInput');
-        if (keyInput) keyInput.value = getStoredCartoKey();
         let savedBasemap = null;
         try { savedBasemap = localStorage.getItem(BASEMAP_STORAGE_KEY); } catch (e) { /* ignore */ }
         const initialKey = (savedBasemap && state.baseLayers[savedBasemap]) ? savedBasemap : 'emap_gray';
@@ -1703,6 +1669,27 @@
                     );
                     loadedCount++;
                     msgs.push(`${res.sheetCode}/${Catalog.getThemeById(res.themeId).shortName}`);
+                } else if (f.name.toLowerCase().endsWith('.zip')) {
+                    const entries = await BookmarkletMod.extractZipEntries(await f.arrayBuffer());
+                    const pdfEntries = entries.filter(en => en.path && en.path.toLowerCase().endsWith('.pdf'));
+                    if (pdfEntries.length === 0) {
+                        msgs.push(`${f.name} 內未找到 PDF`);
+                    } else {
+                        for (const en of pdfEntries) {
+                            const parsed = Catalog.parseSheetAndThemeFromPath(en.path, Georef);
+                            const sliceBuf = en.bytes.buffer.slice(en.bytes.byteOffset, en.bytes.byteOffset + en.bytes.byteLength);
+                            const res = await loadPdfArrayBuffer(
+                                sliceBuf,
+                                en.path,
+                                parsed.sheetCode,
+                                false,
+                                parsed.themeId,
+                                en.path
+                            );
+                            loadedCount++;
+                            msgs.push(`${res.sheetCode}/${Catalog.getThemeById(res.themeId).shortName}`);
+                        }
+                    }
                 } else if (/\.(geojson|json)$/i.test(f.name)) {
                     const json = JSON.parse(await f.text());
                     if (json.type === 'FeatureCollection' || json.type === 'Feature') {
@@ -2117,19 +2104,6 @@
             setActiveBasemap(e.target.value, true);
             saveDraftConfig();
         });
-        const btnSaveCartoKey = $('btnSaveCartoKey');
-        if (btnSaveCartoKey) {
-            btnSaveCartoKey.addEventListener('click', () => {
-                const key = String($('cartoApiKeyInput').value || '').trim();
-                try {
-                    if (key) localStorage.setItem(CARTO_KEY_STORAGE_KEY, key);
-                    else localStorage.removeItem(CARTO_KEY_STORAGE_KEY);
-                } catch (e) { /* ignore */ }
-                state.baseLayers.positron.setUrl(buildCartoTileUrl('light_all'));
-                state.baseLayers.positron_nolabels.setUrl(buildCartoTileUrl('light_nolabels'));
-                showToast(key ? '已套用 CARTO API Key' : '已清除 CARTO API Key');
-            });
-        }
 
         // Batch rect select & bookmarklet modal
         $('btnStartRectSelect').addEventListener('click', () => {
