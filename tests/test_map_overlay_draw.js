@@ -233,6 +233,30 @@ async function main() {
         assert.equal(es.getStrokes().length, 1);
     });
 
+    await test('7.4 Light basemaps (EMAP01 default, OSM muted, Esri gray, Positron w/ optional key) configured with persistence', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+
+        assert.match(html, /<option value="emap_gray" selected>/);
+        assert.match(html, /<option value="osm_light">/);
+        assert.match(html, /<option value="esri_gray">/);
+        assert.match(html, /<option value="positron">/);
+        assert.match(html, /<option value="positron_nolabels">/);
+
+        assert.match(appJs, /wmts\.nlsc\.gov\.tw\/wmts\/EMAP01\//);
+        assert.match(appJs, /tile-muted-light/);
+        assert.match(appJs, /World_Light_Gray_Base/);
+        assert.match(appJs, /basemaps\.cartocdn\.com\/\$\{style\}\/\{z\}\/\{x\}\/\{y\}\{r\}\.png/);
+        assert.match(appJs, /light_all/);
+        assert.match(appJs, /light_nolabels/);
+        assert.match(appJs, /© OpenStreetMap/);
+        assert.match(appJs, /© CARTO/);
+        assert.match(appJs, /nopower_overlay_basemap/);
+        assert.match(appJs, /nopower_overlay_carto_key/);
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

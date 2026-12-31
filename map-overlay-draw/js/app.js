@@ -8,6 +8,9 @@
     const Loader = window.OverlayPrivateLoader;
     const PDFJS_WORKER_SRC = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
     const PREVIEW_MAX_DIM = 2200;
+    const BASEMAP_STORAGE_KEY = 'nopower_overlay_basemap';
+    const CARTO_KEY_STORAGE_KEY = 'nopower_overlay_carto_key';
+    const LIGHT_BASEMAP_KEYS = new Set(['emap_gray', 'osm_light', 'esri_gray', 'positron', 'positron_nolabels']);
 
     function getHighResRasterDim() {
         const isMobile = typeof window !== 'undefined' && (window.innerWidth < 768 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent || ''));
@@ -17,7 +20,7 @@
     const state = {
         map: null,
         baseLayers: {},
-        activeBaseKey: 'emap',
+        activeBaseKey: 'emap_gray',
         gridGroup: null,
         gcpPinGroup: null,
         overlayLayer: null,
@@ -94,6 +97,7 @@
                 transparentWhite: state.transparentWhite,
                 invertForDarkMap: state.invertForDarkMap,
                 cropInnerGrid: state.cropInnerGrid,
+                basemap: state.activeBaseKey,
                 eraserStrokes: state.eraserState.getStrokes()
             }));
         } catch (e) { /* ignore quota */ }
@@ -163,6 +167,44 @@
         return true;
     }
 
+    function getStoredCartoKey() {
+        try {
+            return String(localStorage.getItem(CARTO_KEY_STORAGE_KEY) || '').trim();
+        } catch (e) {
+            return '';
+        }
+    }
+
+    function buildCartoTileUrl(style) {
+        const base = `https://{s}.basemaps.cartocdn.com/${style}/{z}/{x}/{y}{r}.png`;
+        const key = getStoredCartoKey();
+        return key ? `${base}?key=${encodeURIComponent(key)}` : base;
+    }
+
+    function setActiveBasemap(key, persist = true) {
+        if (!key || !state.baseLayers[key]) return;
+        if (state.map) {
+            const currentLayer = state.baseLayers[state.activeBaseKey];
+            if (currentLayer && state.map.hasLayer(currentLayer)) {
+                state.map.removeLayer(currentLayer);
+            }
+            const nextLayer = state.baseLayers[key];
+            if (!state.map.hasLayer(nextLayer)) {
+                nextLayer.addTo(state.map);
+            }
+        }
+        state.activeBaseKey = key;
+        const sel = $('basemapSelect');
+        if (sel) sel.value = key;
+        const mapEl = $('leafletMap');
+        if (mapEl) mapEl.classList.toggle('light-basemap-bg', LIGHT_BASEMAP_KEYS.has(key));
+        const cartoRow = $('cartoKeyRow');
+        if (cartoRow) cartoRow.classList.toggle('hidden', key !== 'positron' && key !== 'positron_nolabels');
+        if (persist) {
+            try { localStorage.setItem(BASEMAP_STORAGE_KEY, key); } catch (e) { /* ignore */ }
+        }
+    }
+
     function initMap() {
         const map = L.map('leafletMap', {
             center: [25.2589, 121.4808],
@@ -171,6 +213,21 @@
             zoomControl: true
         });
         state.baseLayers = {
+            emap_gray: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP01/default/GoogleMapsCompatible/{z}/{y}/{x}', {
+                attribution: '© 內政部國土測繪中心', maxZoom: 21, maxNativeZoom: 20
+            }),
+            osm_light: L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+                attribution: '© OpenStreetMap contributors', className: 'tile-muted-light', maxZoom: 21, maxNativeZoom: 19
+            }),
+            esri_gray: L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}', {
+                attribution: '© Esri, HERE, Garmin, © OpenStreetMap contributors', maxZoom: 21, maxNativeZoom: 16
+            }),
+            positron: L.tileLayer(buildCartoTileUrl('light_all'), {
+                attribution: '© OpenStreetMap contributors © CARTO', subdomains: 'abcd', maxZoom: 21, maxNativeZoom: 20
+            }),
+            positron_nolabels: L.tileLayer(buildCartoTileUrl('light_nolabels'), {
+                attribution: '© OpenStreetMap contributors © CARTO', subdomains: 'abcd', maxZoom: 21, maxNativeZoom: 20
+            }),
             emap: L.tileLayer('https://wmts.nlsc.gov.tw/wmts/EMAP/default/GoogleMapsCompatible/{z}/{y}/{x}', {
                 attribution: '© 內政部國土測繪中心', maxZoom: 21, maxNativeZoom: 20
             }),
@@ -190,10 +247,15 @@
                 attribution: '© OpenStreetMap contributors', maxZoom: 21, maxNativeZoom: 19
             })
         };
-        state.baseLayers.emap.addTo(map);
+        state.map = map;
+        const keyInput = $('cartoApiKeyInput');
+        if (keyInput) keyInput.value = getStoredCartoKey();
+        let savedBasemap = null;
+        try { savedBasemap = localStorage.getItem(BASEMAP_STORAGE_KEY); } catch (e) { /* ignore */ }
+        const initialKey = (savedBasemap && state.baseLayers[savedBasemap]) ? savedBasemap : 'emap_gray';
+        setActiveBasemap(initialKey, false);
         state.gridGroup = L.layerGroup().addTo(map);
         state.gcpPinGroup = L.layerGroup().addTo(map);
-        state.map = map;
 
         state.drawCtrl = DrawMod.createLeafletDrawController(map, {
             shouldInterceptMapClick: (e) => {
@@ -664,6 +726,10 @@
             $('chkCropGrid').checked = cfg.cropInnerGrid;
             hasCfg = true;
         }
+        if (typeof cfg.basemap === 'string' && state.baseLayers[cfg.basemap]) {
+            setActiveBasemap(cfg.basemap, false);
+            hasCfg = true;
+        }
         if (Array.isArray(cfg.eraserStrokes)) {
             state.eraserState.loadStrokes(cfg.eraserStrokes);
             updateEraserUi();
@@ -781,6 +847,7 @@
                 strokeWidthScale: state.strokeWidthScale,
                 transparentWhite: state.transparentWhite,
                 invertForDarkMap: state.invertForDarkMap,
+                basemap: state.activeBaseKey,
                 eraserStrokes: state.eraserState.getStrokes(),
                 manualGcps: state.activeAffine && state.activeAffine.method === 'manual_gcp_affine' ? state.activeAffine.gcps : []
             };
@@ -820,11 +887,23 @@
         });
 
         $('basemapSelect').addEventListener('change', (e) => {
-            const key = e.target.value;
-            if (state.baseLayers[state.activeBaseKey]) state.map.removeLayer(state.baseLayers[state.activeBaseKey]);
-            state.baseLayers[key].addTo(state.map);
-            state.activeBaseKey = key;
+            setActiveBasemap(e.target.value, true);
+            saveDraftConfig();
         });
+
+        const btnSaveCartoKey = $('btnSaveCartoKey');
+        if (btnSaveCartoKey) {
+            btnSaveCartoKey.addEventListener('click', () => {
+                const key = String($('cartoApiKeyInput').value || '').trim();
+                try {
+                    if (key) localStorage.setItem(CARTO_KEY_STORAGE_KEY, key);
+                    else localStorage.removeItem(CARTO_KEY_STORAGE_KEY);
+                } catch (e) { /* ignore */ }
+                state.baseLayers.positron.setUrl(buildCartoTileUrl('light_all'));
+                state.baseLayers.positron_nolabels.setUrl(buildCartoTileUrl('light_nolabels'));
+                showToast(key ? '已套用 CARTO API Key' : '已清除 CARTO API Key');
+            });
+        }
 
         // GCP drawer
         $('btnStartGcp').addEventListener('click', () => {

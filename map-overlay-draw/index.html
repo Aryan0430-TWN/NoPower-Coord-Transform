@@ -107,6 +107,11 @@
                         <strong>底圖切換</strong>
                     </div>
                     <select id="basemapSelect" class="input-full">
+                        <option value="emap_gray" selected>國土測繪電子地圖（灰階・推薦）</option>
+                        <option value="osm_light">OSM 淡灰低調版（免金鑰）</option>
+                        <option value="esri_gray">Esri 淺灰簡圖（免金鑰）</option>
+                        <option value="positron">CartoDB Positron 淺色（需免費 Key）</option>
+                        <option value="positron_nolabels">CartoDB Positron 無標籤（需免費 Key）</option>
                         <option value="emap">國土測繪通用電子地圖</option>
                         <option value="rudy">魯地圖 (MOI.OSM)</option>
                         <option value="gmap">Google 街道圖</option>
@@ -114,6 +119,13 @@
                         <option value="ghyb">Google 混合圖</option>
                         <option value="osm">OpenStreetMap</option>
                     </select>
+                    <div id="cartoKeyRow" class="hidden">
+                        <div class="note-text">CARTO 圖磚自 2026/08 起需免費 Key（carto.com/basemaps/apikey），未填將顯示浮水印。</div>
+                        <div class="input-row">
+                            <input type="password" id="cartoApiKeyInput" class="input-sm flex-1" placeholder="選填 CARTO Basemaps API Key">
+                            <button type="button" id="btnSaveCartoKey" class="mini-btn">套用</button>
+                        </div>
+                    </div>
                 </div>
 
                 <div class="panel-section">
