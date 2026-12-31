@@ -428,13 +428,202 @@
         ];
     }
 
+    function invertAffineMatrix(m) {
+        if (!m) return null;
+        const det = m.a * m.e - m.b * m.d;
+        if (Math.abs(det) < 1e-12) return null;
+        return {
+            a: m.e / det,
+            b: -m.b / det,
+            c: (m.b * m.f - m.c * m.e) / det,
+            d: -m.d / det,
+            e: m.a / det,
+            f: (m.c * m.d - m.a * m.f) / det
+        };
+    }
+
+    function wgs84ToPixel(lat, lng, affineResult) {
+        const inv = invertAffineMatrix(affineResult && affineResult.matrix);
+        if (!inv) return null;
+        const [mx, my] = wgs84ToMercator(lat, lng);
+        return {
+            px: inv.a * mx + inv.b * my + inv.c,
+            py: inv.d * mx + inv.e * my + inv.f
+        };
+    }
+
+    function normalizePdfColor(args) {
+        if (!Array.isArray(args) || args.length === 0) return '#000000';
+        if (typeof args[0] === 'string' && args[0].startsWith('#')) return args[0].toLowerCase();
+        const toHex = (n) => Math.max(0, Math.min(255, Math.round(Number(n) * 255))).toString(16).padStart(2, '0');
+        if (args.length >= 3) {
+            // If values > 1 assume 0..255 byte range
+            const scale = (args[0] > 1 || args[1] > 1 || args[2] > 1) ? (1 / 255) : 1;
+            return `#${toHex(args[0] * scale)}${toHex(args[1] * scale)}${toHex(args[2] * scale)}`;
+        }
+        if (args.length === 1) {
+            const g = args[0] > 1 ? args[0] / 255 : args[0];
+            return `#${toHex(g)}${toHex(g)}${toHex(g)}`;
+        }
+        return '#000000';
+    }
+
     /**
-     * 將原始 PDF Canvas 裁切（選用）、去背透明/反白線條並依 2D 仿射矩陣變形為 Leaflet imageOverlay
+     * 從 PDF.js operatorList 抽取全部向量路徑並依 (顏色, 線寬, 虛線) 分組，
+     * 讓純向量 DGN PDF（如 B5989 的 4164 路徑）可以極少 <path> 節點實現無限清晰 SVG 疊圖。
      */
-    function warpCanvasToLeafletOverlay(sourceCanvas, affineResult, options) {
-        const opts = options || {};
-        const crop = opts.cropBounds || { xMin: 0, yMin: 0, xMax: sourceCanvas.width, yMax: sourceCanvas.height };
-        const maxDim = opts.maxOutputDim || 2200;
+    function extractVectorPathsFromPdfJsOpList(opList, pdfjsLib, viewport) {
+        const w = viewport ? viewport.width : 1000;
+        const h = viewport ? viewport.height : 700;
+        if (!opList || !pdfjsLib || !pdfjsLib.OPS || !viewport) {
+            return { groups: [], straightSegments: [], totalPaths: 0, totalSegments: 0, hasImages: false, hasText: false, width: w, height: h };
+        }
+        const OPS = pdfjsLib.OPS;
+        const vt = viewport.transform;
+        const stack = [];
+        let state = {
+            ctm: [1, 0, 0, 1, 0, 0],
+            lineWidth: 1,
+            strokeColor: '#000000',
+            dashArray: []
+        };
+        const groupMap = new Map();
+        const straightSegments = [];
+        let totalPaths = 0;
+        let totalSegments = 0;
+        let hasImages = false;
+        let hasText = false;
+        let pendingPathD = [];
+        let pendingSegCount = 0;
+
+        const fmt = (n) => Number(n).toFixed(2);
+        const effScale = (m) => (Math.hypot(m[0], m[1]) + Math.hypot(m[2], m[3])) / 2;
+
+        const flushStroke = () => {
+            if (pendingPathD.length === 0) return;
+            const full = mulMat(vt, state.ctm);
+            const rawW = state.lineWidth * effScale(full);
+            const baseWidth = Math.max(0.15, Number(rawW.toFixed(2)));
+            const dashScaled = state.dashArray.length > 0
+                ? state.dashArray.map(v => Math.max(0.5, Number((v * effScale(full)).toFixed(2))))
+                : [];
+            const dashKey = dashScaled.join(',');
+            const key = `${state.strokeColor}|${baseWidth}|${dashKey}`;
+            let grp = groupMap.get(key);
+            if (!grp) {
+                grp = { strokeColor: state.strokeColor, baseWidth, dashArray: dashScaled, dParts: [], pathCount: 0, segmentCount: 0 };
+                groupMap.set(key, grp);
+            }
+            grp.dParts.push(pendingPathD.join(' '));
+            grp.pathCount++;
+            grp.segmentCount += pendingSegCount;
+            totalPaths++;
+            totalSegments += pendingSegCount;
+            pendingPathD = [];
+            pendingSegCount = 0;
+        };
+
+        for (let i = 0; i < opList.fnArray.length; i++) {
+            const fn = opList.fnArray[i];
+            const args = opList.argsArray[i] || [];
+            if (fn === OPS.save) {
+                stack.push({ ctm: state.ctm.slice(), lineWidth: state.lineWidth, strokeColor: state.strokeColor, dashArray: state.dashArray.slice() });
+            } else if (fn === OPS.restore) {
+                if (stack.length) state = stack.pop();
+            } else if (fn === OPS.transform && args.length >= 6) {
+                state.ctm = mulMat(state.ctm, args);
+            } else if (fn === OPS.setLineWidth) {
+                state.lineWidth = Number(args[0]) || 1;
+            } else if (fn === OPS.setStrokeRGBColor) {
+                state.strokeColor = normalizePdfColor(args);
+            } else if (fn === OPS.setStrokeGray) {
+                state.strokeColor = normalizePdfColor(args);
+            } else if (fn === OPS.setStrokeCMYKColor && args.length >= 4) {
+                const [c, m, y, k] = args.map(Number);
+                state.strokeColor = normalizePdfColor([(1 - c) * (1 - k), (1 - m) * (1 - k), (1 - y) * (1 - k)]);
+            } else if (fn === OPS.setDash) {
+                state.dashArray = Array.isArray(args[0]) ? args[0].map(Number).filter(n => Number.isFinite(n) && n > 0) : [];
+            } else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintImageMaskXObject) {
+                hasImages = true;
+            } else if (fn === OPS.showText || fn === OPS.showSpacedText) {
+                hasText = true;
+            } else if (fn === OPS.constructPath && Array.isArray(args[0]) && Array.isArray(args[1])) {
+                const ops = args[0], coords = args[1];
+                const full = mulMat(vt, state.ctm);
+                const toView = (x, y) => applyMat(full, x, y);
+                let ci = 0, last = [0, 0], start = [0, 0];
+                for (const sub of ops) {
+                    if (sub === OPS.moveTo) {
+                        last = toView(coords[ci++], coords[ci++]);
+                        start = last;
+                        pendingPathD.push(`M ${fmt(last[0])} ${fmt(last[1])}`);
+                    } else if (sub === OPS.lineTo) {
+                        const nxt = toView(coords[ci++], coords[ci++]);
+                        pendingPathD.push(`L ${fmt(nxt[0])} ${fmt(nxt[1])}`);
+                        pendingSegCount++;
+                        if (Math.hypot(nxt[0] - last[0], nxt[1] - last[1]) > 50) {
+                            straightSegments.push({ x1: last[0], y1: last[1], x2: nxt[0], y2: nxt[1] });
+                        }
+                        last = nxt;
+                    } else if (sub === OPS.curveTo) {
+                        const c1 = toView(coords[ci++], coords[ci++]);
+                        const c2 = toView(coords[ci++], coords[ci++]);
+                        const p3 = toView(coords[ci++], coords[ci++]);
+                        pendingPathD.push(`C ${fmt(c1[0])} ${fmt(c1[1])} ${fmt(c2[0])} ${fmt(c2[1])} ${fmt(p3[0])} ${fmt(p3[1])}`);
+                        pendingSegCount++;
+                        last = p3;
+                    } else if (sub === OPS.curveTo2) {
+                        const c2 = toView(coords[ci++], coords[ci++]);
+                        const p3 = toView(coords[ci++], coords[ci++]);
+                        pendingPathD.push(`C ${fmt(last[0])} ${fmt(last[1])} ${fmt(c2[0])} ${fmt(c2[1])} ${fmt(p3[0])} ${fmt(p3[1])}`);
+                        pendingSegCount++;
+                        last = p3;
+                    } else if (sub === OPS.curveTo3) {
+                        const c1 = toView(coords[ci++], coords[ci++]);
+                        const p3 = toView(coords[ci++], coords[ci++]);
+                        pendingPathD.push(`C ${fmt(c1[0])} ${fmt(c1[1])} ${fmt(p3[0])} ${fmt(p3[1])} ${fmt(p3[0])} ${fmt(p3[1])}`);
+                        pendingSegCount++;
+                        last = p3;
+                    } else if (sub === OPS.rectangle) {
+                        const rx = coords[ci++], ry = coords[ci++], rw = coords[ci++], rh = coords[ci++];
+                        const p0 = toView(rx, ry), p1 = toView(rx + rw, ry), p2 = toView(rx + rw, ry + rh), p3 = toView(rx, ry + rh);
+                        pendingPathD.push(`M ${fmt(p0[0])} ${fmt(p0[1])} L ${fmt(p1[0])} ${fmt(p1[1])} L ${fmt(p2[0])} ${fmt(p2[1])} L ${fmt(p3[0])} ${fmt(p3[1])} Z`);
+                        pendingSegCount += 4;
+                        straightSegments.push({ x1: p0[0], y1: p0[1], x2: p1[0], y2: p1[1] });
+                        straightSegments.push({ x1: p1[0], y1: p1[1], x2: p2[0], y2: p2[1] });
+                        straightSegments.push({ x1: p2[0], y1: p2[1], x2: p3[0], y2: p3[1] });
+                        straightSegments.push({ x1: p3[0], y1: p3[1], x2: p0[0], y2: p0[1] });
+                    } else if (sub === OPS.closePath) {
+                        pendingPathD.push('Z');
+                        if (Math.hypot(last[0] - start[0], last[1] - start[1]) > 50) {
+                            straightSegments.push({ x1: last[0], y1: last[1], x2: start[0], y2: start[1] });
+                        }
+                        last = start;
+                    }
+                }
+            } else if (fn === OPS.stroke || fn === OPS.closeStroke || fn === OPS.fillStroke || fn === OPS.eoFillStroke) {
+                flushStroke();
+            } else if (fn === OPS.endPath || fn === OPS.fill || fn === OPS.eoFill) {
+                pendingPathD = [];
+                pendingSegCount = 0;
+            }
+        }
+
+        const groups = Array.from(groupMap.values()).map(g => ({
+            strokeColor: g.strokeColor,
+            baseWidth: g.baseWidth,
+            dashArray: g.dashArray,
+            d: g.dParts.join(' '),
+            pathCount: g.pathCount,
+            segmentCount: g.segmentCount
+        }));
+
+        return { groups, straightSegments, totalPaths, totalSegments, hasImages, hasText, width: w, height: h };
+    }
+
+    function computeMercatorOverlayTransform(srcWidth, srcHeight, affineResult, cropBounds, maxOutputDim) {
+        const crop = cropBounds || { xMin: 0, yMin: 0, xMax: srcWidth, yMax: srcHeight };
+        const maxDim = maxOutputDim || 2200;
         const m = affineResult.matrix;
 
         const cornersPx = [
@@ -455,7 +644,114 @@
         const outW = Math.max(16, Math.round(spanMx * scale));
         const outH = Math.max(16, Math.round(spanMy * scale));
 
-        // 先裁切並處理白底透明 / 深色底圖反白
+        // 完整 PDF 像素 (px, py) -> 輸出 viewBox (outX, outY) 的仿射矩陣
+        const A = m.a * scale;
+        const B = -m.d * scale;
+        const C = m.b * scale;
+        const D = -m.e * scale;
+        const E = (m.c - minMx) * scale;
+        const F = (maxMy - m.f) * scale;
+
+        const sw = mercatorToWgs84(minMx, minMy);
+        const ne = mercatorToWgs84(maxMx, maxMy);
+        return {
+            outW,
+            outH,
+            scale,
+            minMx,
+            maxMy,
+            matrix: { A, B, C, D, E, F },
+            wgs84Bounds: [[sw.lat, sw.lng], [ne.lat, ne.lng]]
+        };
+    }
+
+    function escapeAttr(s) {
+        return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+    }
+
+    function eraserStrokeToPathD(stroke) {
+        const pts = stroke && Array.isArray(stroke.points) ? stroke.points : [];
+        if (pts.length === 0) return '';
+        if (pts.length === 1) return `M ${pts[0][0]} ${pts[0][1]} L ${(pts[0][0] + 0.1).toFixed(2)} ${pts[0][1]}`;
+        return pts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0]} ${p[1]}`).join(' ');
+    }
+
+    function buildVectorSvgMarkup(vectorData, affineResult, options) {
+        const opts = options || {};
+        const strokeScale = Number.isFinite(opts.strokeWidthScale) ? Math.max(0.2, Math.min(5, opts.strokeWidthScale)) : 1.0;
+        const invert = Boolean(opts.invertForDarkMap);
+        const srcW = vectorData.width || 1000;
+        const srcH = vectorData.height || 700;
+        const crop = opts.cropBounds || null;
+        const xform = computeMercatorOverlayTransform(srcW, srcH, affineResult, crop, opts.maxOutputDim || 2400);
+        const { A, B, C, D, E, F } = xform.matrix;
+
+        const clipDef = crop
+            ? `<clipPath id="overlayCropClip"><rect x="${crop.xMin.toFixed(2)}" y="${crop.yMin.toFixed(2)}" width="${(crop.xMax - crop.xMin).toFixed(2)}" height="${(crop.yMax - crop.yMin).toFixed(2)}"/></clipPath>`
+            : '';
+
+        const eraserPaths = (opts.eraserStrokes || []).map(st => {
+            const d = eraserStrokeToPathD(st);
+            if (!d) return '';
+            const sw = Math.max(1, (Number(st.radius) || 6) * 2).toFixed(2);
+            return `<path d="${d}" fill="none" stroke="#000000" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"/>`;
+        }).filter(Boolean).join('');
+
+        const maskDef = `<mask id="overlayEraserMask" maskUnits="userSpaceOnUse" x="-1000" y="-1000" width="${srcW + 2000}" height="${srcH + 2000}">` +
+            `<rect x="-1000" y="-1000" width="${srcW + 2000}" height="${srcH + 2000}" fill="#ffffff"/>` +
+            `<g id="eraserMaskStrokes">${eraserPaths}</g></mask>`;
+
+        const pathsMarkup = (vectorData.groups || []).map(g => {
+            const color = invert ? '#38bdf8' : g.strokeColor;
+            const sw = Math.max(0.25, g.baseWidth * strokeScale).toFixed(2);
+            const dash = g.dashArray && g.dashArray.length > 0
+                ? ` stroke-dasharray="${g.dashArray.join(' ')}"`
+                : '';
+            return `<path data-base-width="${g.baseWidth}" data-base-stroke="${escapeAttr(g.strokeColor)}" d="${g.d}" fill="none" stroke="${escapeAttr(color)}" stroke-width="${sw}" stroke-linecap="round" stroke-linejoin="round"${dash}/>`;
+        }).join('');
+
+        const markup = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${xform.outW} ${xform.outH}" preserveAspectRatio="none">` +
+            `<defs>${clipDef}${maskDef}</defs>` +
+            `<g transform="matrix(${A.toFixed(6)} ${B.toFixed(6)} ${C.toFixed(6)} ${D.toFixed(6)} ${E.toFixed(4)} ${F.toFixed(4)})">` +
+            `<g${crop ? ' clip-path="url(#overlayCropClip)"' : ''} mask="url(#overlayEraserMask)">${pathsMarkup}</g>` +
+            `</g></svg>`;
+
+        return { markup, wgs84Bounds: xform.wgs84Bounds, outW: xform.outW, outH: xform.outH, transform: xform };
+    }
+
+    function buildVectorSvgElement(vectorData, affineResult, options) {
+        const res = buildVectorSvgMarkup(vectorData, affineResult, options);
+        const parser = new DOMParser();
+        const doc = parser.parseFromString(res.markup, 'image/svg+xml');
+        return { svgEl: doc.documentElement, wgs84Bounds: res.wgs84Bounds, outW: res.outW, outH: res.outH, transform: res.transform };
+    }
+
+    /**
+     * 高解析點陣模式（無羽化銳利去背、可調粗細加粗、非破壞性橡皮擦遮罩重播）
+     */
+    function warpCanvasToLeafletOverlay(sourceCanvas, affineResult, options) {
+        const opts = options || {};
+        const crop = opts.cropBounds || { xMin: 0, yMin: 0, xMax: sourceCanvas.width, yMax: sourceCanvas.height };
+        const maxDim = opts.maxOutputDim || 6000;
+        const strokeScale = Number.isFinite(opts.strokeWidthScale) ? opts.strokeWidthScale : 1.0;
+        const m = affineResult.matrix;
+
+        const cornersPx = [
+            [crop.xMin, crop.yMin], [crop.xMax, crop.yMin],
+            [crop.xMax, crop.yMax], [crop.xMin, crop.yMax]
+        ];
+        const cornersM = cornersPx.map(([x, y]) => [m.a * x + m.b * y + m.c, m.d * x + m.e * y + m.f]);
+        const minMx = Math.min(...cornersM.map(p => p[0]));
+        const maxMx = Math.max(...cornersM.map(p => p[0]));
+        const minMy = Math.min(...cornersM.map(p => p[1]));
+        const maxMy = Math.max(...cornersM.map(p => p[1]));
+
+        const spanMx = maxMx - minMx;
+        const spanMy = maxMy - minMy;
+        const scale = Math.min(maxDim / spanMx, maxDim / spanMy);
+        const outW = Math.max(16, Math.round(spanMx * scale));
+        const outH = Math.max(16, Math.round(spanMy * scale));
+
         const cw = Math.max(1, Math.round(crop.xMax - crop.xMin));
         const ch = Math.max(1, Math.round(crop.yMax - crop.yMin));
         const prep = document.createElement('canvas');
@@ -468,26 +764,65 @@
             const img = pctx.getImageData(0, 0, cw, ch);
             const d = img.data;
             for (let i = 0; i < d.length; i += 4) {
-                const r = d[i], g = d[i + 1], b = d[i + 2];
-                const isWhite = r > 235 && g > 235 && b > 235;
-                if (opts.transparentWhite && isWhite) {
+                const lum = 0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2];
+                if (opts.transparentWhite && lum >= 240) {
                     d[i + 3] = 0;
-                } else if (opts.invertForDarkMap && !isWhite) {
-                    // 將深色向量線轉為高對比青藍色，方便疊加於 Google 衛星影像
-                    const lum = (r + g + b) / 3;
-                    if (lum < 185) {
-                        d[i] = 56; d[i + 1] = 189; d[i + 2] = 248; d[i + 3] = 255;
+                } else if (lum <= 239) {
+                    // 銳利無羽化對比曲線，避免放大時灰邊暈開
+                    const alpha = lum <= 165 ? 255 : Math.round(((240 - lum) / 75) * 255);
+                    if (opts.invertForDarkMap) {
+                        d[i] = 56; d[i + 1] = 189; d[i + 2] = 248; d[i + 3] = alpha;
+                    } else {
+                        d[i] = 15; d[i + 1] = 23; d[i + 2] = 42; d[i + 3] = alpha;
                     }
                 }
             }
             pctx.putImageData(img, 0, 0);
         }
 
-        // 將 prep canvas (u,v) = (px - crop.xMin, py - crop.yMin) 仿射貼到輸出 Web Mercator 畫布
+        // 點陣描邊加粗處理（當 strokeWidthScale > 1.15）
+        let drawSource = prep;
+        if (strokeScale > 1.15) {
+            const r = Math.min(4, Math.round((strokeScale - 1.0) * 1.4));
+            if (r >= 1) {
+                const thick = document.createElement('canvas');
+                thick.width = cw;
+                thick.height = ch;
+                const tctx = thick.getContext('2d');
+                const offsets = [[0, 0], [-r, 0], [r, 0], [0, -r], [0, r]];
+                for (const [ox, oy] of offsets) tctx.drawImage(prep, ox, oy);
+                drawSource = thick;
+            }
+        }
+
+        // 重播非破壞性橡皮擦遮罩
+        if (Array.isArray(opts.eraserStrokes) && opts.eraserStrokes.length > 0) {
+            const ectx = drawSource.getContext('2d');
+            ectx.save();
+            ectx.globalCompositeOperation = 'destination-out';
+            ectx.lineCap = 'round';
+            ectx.lineJoin = 'round';
+            for (const st of opts.eraserStrokes) {
+                if (!st.points || !st.points.length) continue;
+                ectx.lineWidth = Math.max(1, (Number(st.radius) || 6) * 2);
+                ectx.beginPath();
+                st.points.forEach((p, idx) => {
+                    const lx = p[0] - crop.xMin;
+                    const ly = p[1] - crop.yMin;
+                    if (idx === 0) ectx.moveTo(lx, ly);
+                    else ectx.lineTo(lx, ly);
+                });
+                if (st.points.length === 1) ectx.lineTo(st.points[0][0] - crop.xMin + 0.1, st.points[0][1] - crop.yMin);
+                ectx.stroke();
+            }
+            ectx.restore();
+        }
+
         const out = document.createElement('canvas');
         out.width = outW;
         out.height = outH;
         const octx = out.getContext('2d');
+        octx.imageSmoothingEnabled = false;
         const A = m.a * scale;
         const B = -m.d * scale;
         const C = m.b * scale;
@@ -495,7 +830,7 @@
         const E = ((m.a * crop.xMin + m.b * crop.yMin + m.c) - minMx) * scale;
         const F = (maxMy - (m.d * crop.xMin + m.e * crop.yMin + m.f)) * scale;
         octx.setTransform(A, B, C, D, E, F);
-        octx.drawImage(prep, 0, 0);
+        octx.drawImage(drawSource, 0, 0);
         octx.setTransform(1, 0, 0, 1, 0, 0);
 
         const sw = mercatorToWgs84(minMx, minMy);
@@ -519,9 +854,15 @@
         getTaipowerSheetBounds,
         detectTaipower8x5GridFromLines,
         extractStraightSegmentsFromPdfJsOpList,
+        extractVectorPathsFromPdfJsOpList,
         fitMercatorAffineFromGCPs,
+        invertAffineMatrix,
         pixelToWgs84,
+        wgs84ToPixel,
         buildSheetFourCornerGCPs,
+        computeMercatorOverlayTransform,
+        buildVectorSvgMarkup,
+        buildVectorSvgElement,
         warpCanvasToLeafletOverlay
     };
 }));

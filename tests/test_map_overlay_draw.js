@@ -157,6 +157,82 @@ async function main() {
         assert.equal(Loader.isSafePrivateQueryPath('https://evil.com/x.json'), false);
     });
 
+    // 7. Inverse Affine, Vector SVG Extraction & Non-Destructive Eraser Tests
+    const EraserMod = require('../map-overlay-draw/js/eraser-manager.js');
+
+    await test('7.1 invertAffineMatrix & wgs84ToPixel round-trip accurate to < 0.05px', () => {
+        const gcps = Georef.buildSheetFourCornerGCPs('B5989', { xMin: 243, yMin: 169, xMax: 2133, yMax: 1350 });
+        const aff = Georef.fitMercatorAffineFromGCPs(gcps);
+        const wgs = Georef.pixelToWgs84(800, 620, aff);
+        const back = Georef.wgs84ToPixel(wgs.lat, wgs.lng, aff);
+        assert.ok(Math.hypot(back.px - 800, back.py - 620) < 0.05, `Expected < 0.05px, got ${Math.hypot(back.px - 800, back.py - 620)}`);
+    });
+
+    await test('7.2 extractVectorPathsFromPdfJsOpList & buildVectorSvgMarkup group paths and apply strokeWidthScale + mask', () => {
+        const OPS = {
+            save: 1, restore: 2, transform: 3, setLineWidth: 4, setStrokeRGBColor: 5,
+            setStrokeGray: 6, setStrokeCMYKColor: 7, setDash: 8, paintImageXObject: 9,
+            paintInlineImageXObject: 10, paintImageMaskXObject: 11, showText: 12, showSpacedText: 13,
+            constructPath: 14, moveTo: 15, lineTo: 16, curveTo: 17, curveTo2: 18, curveTo3: 19,
+            rectangle: 20, closePath: 21, stroke: 22, closeStroke: 23, fillStroke: 24,
+            eoFillStroke: 25, endPath: 26, fill: 27, eoFill: 28
+        };
+        const opList = {
+            fnArray: [OPS.setLineWidth, OPS.setStrokeRGBColor, OPS.constructPath, OPS.stroke, OPS.constructPath, OPS.stroke],
+            argsArray: [
+                [0.6],
+                [0, 0, 0],
+                [[OPS.moveTo, OPS.lineTo], [100, 100, 500, 100]],
+                [],
+                [[OPS.moveTo, OPS.lineTo], [100, 200, 500, 200]],
+                []
+            ]
+        };
+        const vp = { width: 1000, height: 700, transform: [1, 0, 0, 1, 0, 0] };
+        const vec = Georef.extractVectorPathsFromPdfJsOpList(opList, { OPS }, vp);
+        assert.equal(vec.totalPaths, 2);
+        assert.equal(vec.totalSegments, 2);
+        assert.equal(vec.groups.length, 1); // Grouped by (color, width, dash)
+        assert.equal(vec.hasImages, false);
+        assert.equal(vec.hasText, false);
+
+        const gcps = Georef.buildSheetFourCornerGCPs('B5989', { xMin: 0, yMin: 0, xMax: 1000, yMax: 700 });
+        const aff = Georef.fitMercatorAffineFromGCPs(gcps);
+        const built = Georef.buildVectorSvgMarkup(vec, aff, {
+            strokeWidthScale: 2.0,
+            eraserStrokes: [{ radius: 10, points: [[120, 100], [180, 100]] }]
+        });
+        assert.match(built.markup, /preserveAspectRatio="none"/);
+        assert.match(built.markup, /stroke-width="1\.20"/); // 0.6 * 2.0
+        assert.match(built.markup, /id="overlayEraserMask"/);
+        assert.match(built.markup, /M 120 100 L 180 100/);
+    });
+
+    await test('7.3 OverlayEraser supports stroke, undo, redo, clear, and save/load round-trip', () => {
+        const es = EraserMod.createEraserState([]);
+        es.beginStroke(10, 10, 8);
+        es.appendPoint(10.5, 10.5); // skipped (too close)
+        es.appendPoint(30, 10);
+        es.endStroke();
+        assert.equal(es.getStrokes().length, 1);
+        assert.equal(es.getStrokes()[0].points.length, 2);
+        assert.equal(es.canUndo(), true);
+        assert.equal(es.canRedo(), false);
+
+        es.undo();
+        assert.equal(es.getStrokes().length, 0);
+        assert.equal(es.canRedo(), true);
+
+        es.redo();
+        assert.equal(es.getStrokes().length, 1);
+
+        const saved = es.getStrokes();
+        es.clear();
+        assert.equal(es.getStrokes().length, 0);
+        es.loadStrokes(saved);
+        assert.equal(es.getStrokes().length, 1);
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

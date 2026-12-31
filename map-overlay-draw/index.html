@@ -63,6 +63,25 @@
                         <input type="range" id="rngOpacity" min="0" max="100" value="85">
                         <span id="opacityVal" class="mono">85%</span>
                     </div>
+                    <div class="slider-row">
+                        <span>線條粗細</span>
+                        <input type="range" id="rngStrokeWidth" min="0.5" max="3.0" step="0.1" value="1.0">
+                        <span id="strokeWidthVal" class="mono">1.0x</span>
+                    </div>
+                    <div class="checks-row preset-row">
+                        <button type="button" class="mini-btn js-sw-preset" data-scale="0.6">細 0.6x</button>
+                        <button type="button" class="mini-btn js-sw-preset" data-scale="1.0">原 1.0x</button>
+                        <button type="button" class="mini-btn js-sw-preset" data-scale="1.8">粗 1.8x</button>
+                        <button type="button" class="mini-btn js-sw-preset" data-scale="2.5">超粗 2.5x</button>
+                    </div>
+                    <div class="input-row">
+                        <select id="renderModeSelect" class="input-sm flex-1" aria-label="疊圖渲染模式">
+                            <option value="auto">自動（純向量 SVG 優先）</option>
+                            <option value="vector_svg">純向量 SVG（無限銳利）</option>
+                            <option value="raster">高解析點陣（無羽化去背）</option>
+                        </select>
+                        <button type="button" id="btnExportConfig" class="mini-btn" title="匯出疊圖設定與橡皮擦遮罩">💾 存設定</button>
+                    </div>
                     <div class="checks-row">
                         <label class="chk-chip"><input type="checkbox" id="chkTransparentWhite" checked> 白底去背</label>
                         <label class="chk-chip"><input type="checkbox" id="chkInvertDark"> 反白(衛星)</label>
@@ -142,6 +161,22 @@
                 </div>
             </div>
 
+            <!-- Floating Non-Destructive Eraser Bar -->
+            <div id="eraserBar" class="draft-bar glass-surface hidden" aria-label="橡皮擦工具控制列">
+                <span class="draft-text">🧽 橡皮擦</span>
+                <div class="slider-row" style="min-width:130px;">
+                    <input type="range" id="rngEraserSize" min="6" max="48" value="18" aria-label="橡皮擦筆刷大小">
+                    <span id="eraserSizeVal" class="mono">18px</span>
+                </div>
+                <span id="eraserCountBadge" class="badge">0 筆</span>
+                <div class="row-actions">
+                    <button type="button" id="btnEraserUndo" class="mini-btn">↩ 復原</button>
+                    <button type="button" id="btnEraserRedo" class="mini-btn">↪ 重做</button>
+                    <button type="button" id="btnEraserClear" class="mini-btn">清空</button>
+                    <button type="button" id="btnEraserDone" class="mini-btn btn-accent">完成</button>
+                </div>
+            </div>
+
             <!-- Live Drawing Draft Bar -->
             <div id="draftBar" class="draft-bar glass-surface hidden">
                 <span id="draftStatusText" class="draft-text"></span>
@@ -180,6 +215,7 @@
                 <button type="button" class="tool-btn" data-mode="polyline">📏 線/量距</button>
                 <button type="button" class="tool-btn" data-mode="polygon">📐 面/面積</button>
                 <button type="button" class="tool-btn" data-mode="text">🏷️ 文字</button>
+                <button type="button" class="tool-btn" data-mode="eraser">🧽 橡皮擦</button>
             </nav>
         </main>
 
@@ -248,6 +284,7 @@
 
     <!-- Prototype UMD Modules -->
     <script src="js/georef-affine.js"></script>
+    <script src="js/eraser-manager.js"></script>
     <script src="js/draw-manager.js"></script>
     <script src="js/private-loader.js"></script>
     <script src="js/app.js"></script>
