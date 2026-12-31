@@ -550,8 +550,8 @@ async function main() {
         assert.match(svgRes.markup, /stroke-width="1\.35"/);
 
         const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
-        assert.match(html, /js\/app\.js\?v=20261231b/);
-        assert.match(html, /styles\.css\?v=20261231b/);
+        assert.match(html, /js\/app\.js\?v=20261231c/);
+        assert.match(html, /styles\.css\?v=20261231c/);
         assert.match(html, /id="btnClosePanel"/);
     });
 
@@ -595,6 +595,53 @@ async function main() {
         const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
         assert.match(html, /accept="\.pdf,\.zip/);
         assert.match(appJs, /extractZipEntries/);
+    });
+
+    await test('8.13 Direct POST DownloadFile API rules, filename inference, and Kind calibration hooks (no URL guessing / no LAN IP)', () => {
+        const fs = require('fs');
+        const path = require('path');
+
+        assert.equal(BookmarkletMod.DEFAULT_DOWNLOAD_API_PATH, '/DMQService/api/PDFInformation/DownloadFile');
+        assert.equal(BookmarkletMod.DEFAULT_THEME_DOWNLOAD_RULES.hv_ug.kind, 5);
+        assert.equal(BookmarkletMod.DEFAULT_THEME_DOWNLOAD_RULES.hv_ug.filePattern, '{sheet}-11.4.pdf');
+        assert.equal(BookmarkletMod.DEFAULT_THEME_DOWNLOAD_RULES.hv_ug.calibrated, true);
+        assert.equal(BookmarkletMod.DEFAULT_THEME_DOWNLOAD_RULES.overhead.kind, null);
+        assert.equal(BookmarkletMod.DEFAULT_THEME_DOWNLOAD_RULES.overhead.filePattern, '{sheet}.pdf');
+
+        assert.equal(BookmarkletMod.formatDownloadFileName('B5989', '{sheet}-11.4.pdf'), 'B5989-11.4.pdf');
+        assert.equal(BookmarkletMod.formatDownloadFileName('b5989', '{sheet}.pdf'), 'B5989.pdf');
+        assert.equal(BookmarkletMod.inferFilePatternFromFileName('B5989-11.4.pdf'), '{sheet}-11.4.pdf');
+        assert.equal(BookmarkletMod.inferFilePatternFromFileName('B5989.pdf'), '{sheet}.pdf');
+        assert.equal(BookmarkletMod.inferFilePatternFromFileName('A1234-LV.pdf'), '{sheet}-LV.pdf');
+
+        const merged = BookmarkletMod.mergeThemeDownloadRules({ overhead: { kind: 2, filePattern: '{sheet}.pdf', calibrated: true } });
+        assert.equal(merged.hv_ug.kind, 5);
+        assert.equal(merged.overhead.kind, 2);
+        assert.equal(merged.overhead.calibrated, true);
+
+        const manifest = BookmarkletMod.buildDownloadManifest(['B5989'], ['hv_ug', 'overhead'], Catalog);
+        const bmCode = BookmarkletMod.buildBookmarkletCode({ jobs: manifest.jobs, maxSheets: 10, themeRules: merged });
+        const fn = new Function(bmCode.slice('javascript:'.length));
+        assert.equal(typeof fn, 'function');
+
+        assert.match(bmCode, /\/DMQService\/api\/PDFInformation\/DownloadFile/);
+        assert.match(bmCode, /method:'POST'/);
+        assert.match(bmCode, /credentials:'include'/);
+        assert.match(bmCode, /Kind:Number\(rl\.kind\)/);
+        assert.match(bmCode, /FileName:fn/);
+        assert.match(bmCode, /npbm-cal-btn/);
+        assert.match(bmCode, /npbm-cal-theme/);
+        assert.match(bmCode, /npbm-kind-in/);
+        assert.match(bmCode, /npbm-pat-in/);
+        assert.match(bmCode, /XMLHttpRequest\.prototype\.open/);
+        assert.doesNotMatch(bmCode, /urlTpl|bmUrlTemplateInput|10\.221\./);
+
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+        assert.match(html, /id="bmApiPathInput"/);
+        assert.match(html, /id="bmThemeRulesTable"/);
+        assert.doesNotMatch(html, /bmUrlTemplateInput|10\.221\./);
+        assert.doesNotMatch(appJs, /bmUrlTemplateInput|10\.221\./);
     });
 
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);

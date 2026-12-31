@@ -15,7 +15,27 @@
     const SHEET_LIMIT_STORAGE_KEY = 'nopower_overlay_max_sheets';
     const GRID_WEIGHT_STORAGE_KEY = 'nopower_overlay_grid_weight';
     const NUDGE_STORAGE_KEY = 'nopower_overlay_nudge';
+    const DMQ_RULES_STORAGE_KEY = 'nopower_overlay_dmq_rules';
+    const DMQ_API_PATH_STORAGE_KEY = 'nopower_overlay_dmq_api_path';
     const LIGHT_BASEMAP_KEYS = new Set(['emap_gray']);
+
+    function loadStoredThemeDownloadRules() {
+        try {
+            const raw = localStorage.getItem(DMQ_RULES_STORAGE_KEY);
+            if (!raw) return BookmarkletMod.createDefaultThemeDownloadRules();
+            return BookmarkletMod.mergeThemeDownloadRules(JSON.parse(raw));
+        } catch (e) {
+            return BookmarkletMod.createDefaultThemeDownloadRules();
+        }
+    }
+
+    function loadStoredDmqApiPath() {
+        try {
+            const raw = String(localStorage.getItem(DMQ_API_PATH_STORAGE_KEY) || '').trim();
+            if (raw) return raw;
+        } catch (e) { /* ignore */ }
+        return BookmarkletMod.DEFAULT_DOWNLOAD_API_PATH;
+    }
 
     function loadStoredNudgeState() {
         try {
@@ -102,7 +122,9 @@
         rectSelectMode: false,
         selectedSheets: [],
         maxSheetsPerBatch: loadStoredSheetLimit(),
-        batchThemeIds: ['conduit', 'hv_ug', 'lv_ug'],
+        batchThemeIds: ['hv_ug'],
+        themeDownloadRules: loadStoredThemeDownloadRules(),
+        dmqApiPath: loadStoredDmqApiPath(),
         // Eraser (upgraded multi-layer brush + whole-element)
         eraserMode: false,
         eraserScope: 'visible', // 'visible' | 'all'
@@ -206,6 +228,8 @@
                 themePrefs: state.themePrefs,
                 selectedSheets: state.selectedSheets,
                 maxSheetsPerBatch: state.maxSheetsPerBatch,
+                dmqApiPath: state.dmqApiPath,
+                themeDownloadRules: state.themeDownloadRules,
                 eraser: {
                     scope: state.eraserScope,
                     mode: state.eraserDeleteMode,
@@ -1567,6 +1591,76 @@
         $('batchModal').classList.remove('hidden');
     }
 
+    function persistDmqRules() {
+        try {
+            localStorage.setItem(DMQ_RULES_STORAGE_KEY, JSON.stringify(state.themeDownloadRules));
+        } catch (e) { /* ignore */ }
+    }
+
+    function renderBatchThemeChecks() {
+        const checksEl = $('batchThemeChecks');
+        if (!checksEl) return;
+        const selSet = new Set(state.batchThemeIds);
+        checksEl.innerHTML = Catalog.getAllThemes().map(t => {
+            const rl = state.themeDownloadRules[t.id] || {};
+            const hasKind = rl.kind !== null && rl.kind !== undefined && Number.isFinite(Number(rl.kind));
+            const tag = hasKind
+                ? `<span class="theme-cal-tag is-ok">K${rl.kind}</span>`
+                : `<span class="theme-cal-tag">待校準</span>`;
+            return `<label class="theme-check-chip"><input type="checkbox" class="js-bm-theme" value="${t.id}" ${selSet.has(t.id) ? 'checked' : ''}><span class="theme-dot" style="background:${t.color};"></span>${esc(t.name)}${tag}</label>`;
+        }).join('');
+        checksEl.querySelectorAll('.js-bm-theme').forEach(chk => {
+            chk.addEventListener('change', () => {
+                const chosen = [];
+                checksEl.querySelectorAll('.js-bm-theme:checked').forEach(c => chosen.push(c.value));
+                state.batchThemeIds = chosen;
+                refreshBookmarkletPreview();
+            });
+        });
+    }
+
+    function renderBmThemeRulesTable() {
+        const tbl = $('bmThemeRulesTable');
+        if (!tbl) return;
+        tbl.innerHTML = Catalog.getAllThemes().map(t => {
+            const rl = state.themeDownloadRules[t.id] || { kind: null, filePattern: '{sheet}.pdf' };
+            const kVal = (rl.kind === null || rl.kind === undefined) ? '' : String(rl.kind);
+            return `<div class="kind-rule-row">` +
+                `<span class="kind-rule-name"><span class="theme-dot" style="background:${t.color};"></span>${esc(t.name)}</span>` +
+                `<input type="number" class="input-sm mono js-rule-kind" data-tid="${t.id}" placeholder="Kind" min="0" value="${esc(kVal)}" aria-label="${esc(t.name)} Kind">` +
+                `<input type="text" class="input-sm mono js-rule-pat" data-tid="${t.id}" placeholder="{sheet}.pdf" value="${esc(rl.filePattern || '{sheet}.pdf')}" aria-label="${esc(t.name)} 檔名格式">` +
+                `</div>`;
+        }).join('');
+        tbl.querySelectorAll('.js-rule-kind').forEach(inp => {
+            inp.addEventListener('input', (e) => {
+                const tid = e.target.dataset.tid;
+                const v = e.target.value.trim();
+                if (!state.themeDownloadRules[tid]) state.themeDownloadRules[tid] = { kind: null, filePattern: '{sheet}.pdf', calibrated: false };
+                if (v === '') {
+                    state.themeDownloadRules[tid].kind = null;
+                    state.themeDownloadRules[tid].calibrated = false;
+                } else if (Number.isInteger(Number(v)) && Number(v) >= 0) {
+                    state.themeDownloadRules[tid].kind = Number(v);
+                    state.themeDownloadRules[tid].calibrated = true;
+                }
+                persistDmqRules();
+                renderBatchThemeChecks();
+                refreshBookmarkletPreview();
+                saveDraftConfig();
+            });
+        });
+        tbl.querySelectorAll('.js-rule-pat').forEach(inp => {
+            inp.addEventListener('input', (e) => {
+                const tid = e.target.dataset.tid;
+                if (!state.themeDownloadRules[tid]) state.themeDownloadRules[tid] = { kind: null, filePattern: '{sheet}.pdf', calibrated: false };
+                state.themeDownloadRules[tid].filePattern = e.target.value.trim() || '{sheet}.pdf';
+                persistDmqRules();
+                refreshBookmarkletPreview();
+                saveDraftConfig();
+            });
+        });
+    }
+
     function renderBatchModal() {
         const chipsEl = $('batchSheetChips');
         if (state.selectedSheets.length === 0) {
@@ -1586,19 +1680,9 @@
             });
         }
 
-        const checksEl = $('batchThemeChecks');
-        const selSet = new Set(state.batchThemeIds);
-        checksEl.innerHTML = Catalog.getAllThemes().map(t =>
-            `<label class="theme-check-chip"><input type="checkbox" class="js-bm-theme" value="${t.id}" ${selSet.has(t.id) ? 'checked' : ''}><span class="theme-dot" style="background:${t.color};"></span>${esc(t.name)}</label>`
-        ).join('');
-        checksEl.querySelectorAll('.js-bm-theme').forEach(chk => {
-            chk.addEventListener('change', () => {
-                const chosen = [];
-                checksEl.querySelectorAll('.js-bm-theme:checked').forEach(c => chosen.push(c.value));
-                state.batchThemeIds = chosen;
-                refreshBookmarkletPreview();
-            });
-        });
+        if ($('bmApiPathInput')) $('bmApiPathInput').value = state.dmqApiPath;
+        renderBatchThemeChecks();
+        renderBmThemeRulesTable();
 
         const guideEl = $('bmGuideList');
         if (guideEl && !guideEl.dataset.ready) {
@@ -1621,7 +1705,12 @@
         if (manifest.jobs.length === 0) {
             previewEl.textContent = '（尚無下載項目）';
         } else {
-            const sample = manifest.jobs.slice(0, 12).map(j => j.archivePath);
+            const sample = manifest.jobs.slice(0, 12).map(j => {
+                const rl = state.themeDownloadRules[j.themeId] || {};
+                const fn = BookmarkletMod.formatDownloadFileName(j.sheetCode, rl.filePattern);
+                const kTag = (rl.kind !== null && rl.kind !== undefined) ? `Kind=${rl.kind}` : 'Kind待校準';
+                return `${j.archivePath}  ←  ${fn} (${kTag})`;
+            });
             if (manifest.jobs.length > 12) sample.push(`… 還有 ${manifest.jobs.length - 12} 份`);
             previewEl.textContent = sample.join('\n');
         }
@@ -1635,11 +1724,14 @@
             if (btnCopy) btnCopy.disabled = true;
             if (btnManifest) btnManifest.disabled = true;
         } else {
+            const apiPath = ($('bmApiPathInput') && $('bmApiPathInput').value.trim()) || BookmarkletMod.DEFAULT_DOWNLOAD_API_PATH;
             const bmCode = BookmarkletMod.buildBookmarkletCode({
                 jobs: manifest.jobs,
                 maxSheets: lim.limit,
-                urlTemplate: $('bmUrlTemplateInput').value.trim(),
-                uploadEndpoint: $('bmUploadEndpointInput').value.trim()
+                apiPath,
+                themeRules: state.themeDownloadRules,
+                themesMeta: Catalog.getAllThemes().map(t => ({ id: t.id, name: t.name })),
+                uploadEndpoint: ($('bmUploadEndpointInput') && $('bmUploadEndpointInput').value.trim()) || ''
             });
             dragLink.setAttribute('href', bmCode);
             dragLink.classList.remove('is-disabled');
@@ -1809,6 +1901,15 @@
         }
         if (cfg.maxSheetsPerBatch !== undefined) {
             setMaxSheetsPerBatch(cfg.maxSheetsPerBatch, false);
+            hasCfg = true;
+        }
+        if (typeof cfg.dmqApiPath === 'string' && cfg.dmqApiPath.trim()) {
+            state.dmqApiPath = cfg.dmqApiPath.trim();
+            hasCfg = true;
+        }
+        if (cfg.themeDownloadRules && typeof cfg.themeDownloadRules === 'object') {
+            state.themeDownloadRules = BookmarkletMod.mergeThemeDownloadRules(cfg.themeDownloadRules);
+            persistDmqRules();
             hasCfg = true;
         }
         const sc = cfg.sheetCode ? String(cfg.sheetCode).toUpperCase() : state.sheetCode;
@@ -1993,6 +2094,8 @@
                 })),
                 selectedSheets: state.selectedSheets,
                 maxSheetsPerBatch: state.maxSheetsPerBatch,
+                dmqApiPath: state.dmqApiPath,
+                themeDownloadRules: state.themeDownloadRules,
                 eraser: {
                     scope: state.eraserScope,
                     mode: state.eraserDeleteMode,
@@ -2151,8 +2254,12 @@
             state.batchThemeIds = [];
             renderBatchModal();
         });
-        $('bmUrlTemplateInput').addEventListener('input', refreshBookmarkletPreview);
-        $('bmUploadEndpointInput').addEventListener('input', refreshBookmarkletPreview);
+        on('bmApiPathInput', 'input', (e) => {
+            state.dmqApiPath = e.target.value.trim() || BookmarkletMod.DEFAULT_DOWNLOAD_API_PATH;
+            try { localStorage.setItem(DMQ_API_PATH_STORAGE_KEY, state.dmqApiPath); } catch (err) { /* ignore */ }
+            refreshBookmarkletPreview();
+        });
+        on('bmUploadEndpointInput', 'input', refreshBookmarkletPreview);
         ['panelMaxSheetsInput', 'batchMaxSheetsInput'].forEach(id => {
             const el = $(id);
             if (!el) return;

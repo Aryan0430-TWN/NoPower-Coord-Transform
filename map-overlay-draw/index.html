@@ -20,7 +20,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&family=JetBrains+Mono:wght@500;700&family=Noto+Sans+TC:wght@400;500;700;900&display=swap" rel="stylesheet">
     <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
-    <link rel="stylesheet" href="styles.css?v=20261231b">
+    <link rel="stylesheet" href="styles.css?v=20261231c">
 </head>
 
 <body>
@@ -323,16 +323,21 @@
 
                 <div class="modal-section">
                     <h3>3. 內網書籤工具（Bookmarklet）</h3>
-                    <div class="note-text" style="margin-top:2px;">以下網址皆為選填，不會硬編碼或傳送至任何外部伺服器。</div>
-                    <input type="text" id="bmUrlTemplateInput" class="input-full mono" placeholder="選填 URL 樣板：https://intranet/pdf?sheet={sheet}&layer={theme}" style="margin-top:6px;">
+                    <div class="note-text" style="margin-top:2px;">直接於內網頁面呼叫同源 <code>POST /DMQService/api/PDFInformation/DownloadFile</code>（JSON <code>{ Kind, FileName }</code>，帶登入 Cookie），不硬編碼內網 IP。</div>
+                    <input type="text" id="bmApiPathInput" class="input-full mono" value="/DMQService/api/PDFInformation/DownloadFile" placeholder="/DMQService/api/PDFInformation/DownloadFile" aria-label="同源下載 API 路徑" style="margin-top:6px;">
                     <input type="text" id="bmUploadEndpointInput" class="input-full mono" placeholder="選填私人歸檔上傳端點：https://private.local/upload" style="margin-top:6px;">
+                    <details class="bm-guide" id="bmKindRulesDetails">
+                        <summary>⚙️ 主題 Kind 與檔名規則設定（已知高壓地下=Kind 5；其餘可於內網攔截校準或手動填寫）</summary>
+                        <div class="note-text" style="margin-top:4px;"><code>{sheet}</code> 會自動代換為圖號（例：<code>{sheet}-11.4.pdf</code> → <code>B5989-11.4.pdf</code>）。</div>
+                        <div id="bmThemeRulesTable" class="kind-rules-table"></div>
+                    </details>
                     <div class="bm-drag-row">
                         <a id="bookmarkletDragLink" class="pill-btn pill-accent" href="#">🔖 台電圖資批次下載（拖至書籤列）</a>
                         <button type="button" id="btnCopyBookmarklet" class="mini-btn">📋 複製書籤碼</button>
                         <button type="button" id="btnDownloadManifest" class="mini-btn">📄 下載任務清單</button>
                     </div>
                     <details class="bm-guide">
-                        <summary>📖 書籤工具使用說明（展開檢視）</summary>
+                        <summary>📖 書籤工具與 Kind 校準使用說明（展開檢視）</summary>
                         <ol id="bmGuideList"></ol>
                     </details>
                 </div>
@@ -412,20 +417,20 @@
     </script>
     <script src="https://cdn.jsdelivr.net/npm/proj4@2.9.0/dist/proj4.min.js" onerror="window.__proj4FallbackGuard()"></script>
     <script>window.__proj4FallbackGuard();</script>
-    <script src="../core.js?v=20261231b"></script>
+    <script src="../core.js?v=20261231c"></script>
 
     <!-- Leaflet & PDF.js -->
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
 
     <!-- Prototype UMD Modules -->
-    <script src="js/georef-affine.js?v=20261231b"></script>
-    <script src="js/layer-catalog.js?v=20261231b"></script>
-    <script src="js/eraser-manager.js?v=20261231b"></script>
-    <script src="js/bookmarklet-builder.js?v=20261231b"></script>
-    <script src="js/draw-manager.js?v=20261231b"></script>
-    <script src="js/private-loader.js?v=20261231b"></script>
-    <script src="js/app.js?v=20261231b"></script>
+    <script src="js/georef-affine.js?v=20261231c"></script>
+    <script src="js/layer-catalog.js?v=20261231c"></script>
+    <script src="js/eraser-manager.js?v=20261231c"></script>
+    <script src="js/bookmarklet-builder.js?v=20261231c"></script>
+    <script src="js/draw-manager.js?v=20261231c"></script>
+    <script src="js/private-loader.js?v=20261231c"></script>
+    <script src="js/app.js?v=20261231c"></script>
 </body>
 
 </html>
