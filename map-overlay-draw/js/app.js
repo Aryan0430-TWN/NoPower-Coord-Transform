@@ -14,7 +14,16 @@
     const CARTO_KEY_STORAGE_KEY = 'nopower_overlay_carto_key';
     const THEME_PREFS_STORAGE_KEY = 'nopower_overlay_theme_prefs';
     const SHEET_LIMIT_STORAGE_KEY = 'nopower_overlay_max_sheets';
+    const GRID_WEIGHT_STORAGE_KEY = 'nopower_overlay_grid_weight';
     const LIGHT_BASEMAP_KEYS = new Set(['emap_gray', 'osm_light', 'esri_gray', 'positron', 'positron_nolabels']);
+
+    function loadStoredGridWeight() {
+        try {
+            const raw = parseFloat(localStorage.getItem(GRID_WEIGHT_STORAGE_KEY));
+            if (Number.isFinite(raw)) return Number(Math.max(0.5, Math.min(4.0, raw)).toFixed(1));
+        } catch (e) { /* ignore */ }
+        return 1.0;
+    }
 
     function loadStoredSheetLimit() {
         try {
@@ -63,8 +72,9 @@
         renderMode: 'auto', // 'auto' | 'vector_svg' | 'raster'
         transparentWhite: true,
         invertForDarkMap: false,
-        cropInnerGrid: true,
+        cropInnerGrid: true, // Always forced on for accurate 8x5 alignment
         showGrid: true,
+        gridWeightScale: loadStoredGridWeight(),
         sheetCode: null,
         // Rectangle selection & Bookmarklet batch state
         rectSelectMode: false,
@@ -149,7 +159,8 @@
                 strokeWidthScale: activePref.strokeWidthScale,
                 transparentWhite: state.transparentWhite,
                 invertForDarkMap: state.invertForDarkMap,
-                cropInnerGrid: state.cropInnerGrid,
+                cropInnerGrid: true,
+                gridWeightScale: state.gridWeightScale,
                 basemap: state.activeBaseKey,
                 themePrefs: state.themePrefs,
                 selectedSheets: state.selectedSheets,
@@ -161,6 +172,19 @@
                 }
             }));
         } catch (e) { /* ignore quota */ }
+    }
+
+    function setGridWeightScale(val, persist = true) {
+        const raw = Number(val);
+        const scale = Number.isFinite(raw) ? Number(Math.max(0.5, Math.min(4.0, raw)).toFixed(1)) : 1.0;
+        state.gridWeightScale = scale;
+        if ($('rngGridWeight')) $('rngGridWeight').value = String(scale);
+        if ($('gridWeightVal')) $('gridWeightVal').textContent = `${scale.toFixed(1)}x`;
+        if (persist) {
+            try { localStorage.setItem(GRID_WEIGHT_STORAGE_KEY, String(scale)); } catch (e) { /* ignore */ }
+        }
+        if (state.gridGroup) renderSheetGridOverlay(state.sheetCode);
+        if (state.selectionGridGroup) renderSelectedSheetHighlights();
     }
 
     function setMaxSheetsPerBatch(val, persist = true) {
@@ -497,7 +521,7 @@
             if (!b) continue;
             const c = b.corners;
             L.polygon([[c.SW.lat, c.SW.lng], [c.SE.lat, c.SE.lng], [c.NE.lat, c.NE.lng], [c.NW.lat, c.NW.lng]], {
-                color: '#0891b2', weight: 2, opacity: 0.9, fillColor: '#06b6d4', fillOpacity: 0.14, interactive: false
+                color: '#0891b2', weight: Number((2.0 * state.gridWeightScale).toFixed(2)), opacity: 0.9, fillColor: '#06b6d4', fillOpacity: 0.14, interactive: false
             }).addTo(state.selectionGridGroup);
             L.marker([c.CENTER.lat, c.CENTER.lng], {
                 interactive: false,
@@ -616,9 +640,88 @@
         });
     }
 
+    function updateEraserCursor(clientX, clientY) {
+        const svg = $('eraserPreviewSvg');
+        const circle = $('eraserCursorCircle');
+        if (!svg || !circle || !state.map) return;
+        const rect = state.map.getContainer().getBoundingClientRect();
+        const x = clientX - rect.left;
+        const y = clientY - rect.top;
+        svg.classList.remove('hidden');
+        circle.setAttribute('cx', x.toFixed(1));
+        circle.setAttribute('cy', y.toFixed(1));
+        circle.setAttribute('r', (Math.max(4, state.eraserBrushPx / 2)).toFixed(1));
+    }
+
+    function updateEraserTrail(screenPts) {
+        const trail = $('eraserTrailPath');
+        if (!trail) return;
+        if (!Array.isArray(screenPts) || screenPts.length === 0) {
+            trail.setAttribute('d', '');
+            return;
+        }
+        const d = screenPts.length === 1
+            ? `M ${screenPts[0][0].toFixed(1)} ${screenPts[0][1].toFixed(1)} L ${(screenPts[0][0] + 0.1).toFixed(1)} ${screenPts[0][1].toFixed(1)}`
+            : screenPts.map((p, i) => `${i === 0 ? 'M' : 'L'} ${p[0].toFixed(1)} ${p[1].toFixed(1)}`).join(' ');
+        trail.setAttribute('d', d);
+        trail.setAttribute('stroke-width', String(Math.max(4, state.eraserBrushPx)));
+    }
+
+    function renderElementPreviewHighlight(previewMap) {
+        const ns = 'http://www.w3.org/2000/svg';
+        for (const entry of state.layerEntries.values()) {
+            const grp = entry.svgEl && entry.svgEl.querySelector('.js-eraser-element-preview');
+            if (!grp) continue;
+            grp.innerHTML = '';
+            const idSet = previewMap && previewMap.get(entry.key);
+            if (!idSet || idSet.size === 0 || !entry.vectorData || !Array.isArray(entry.vectorData.elements)) continue;
+            const pref = state.themePrefs[entry.themeId] || { strokeWidthScale: 1.0 };
+            const strokeScale = pref.strokeWidthScale || 1.0;
+            const groups = entry.vectorData.groups || [];
+            for (const el of entry.vectorData.elements) {
+                if (!idSet.has(el.id)) continue;
+                const gInfo = groups[el.groupIdx] || { baseWidth: 0.6 };
+                const baseW = Number(gInfo.baseWidth) || 0.6;
+
+                const halo = document.createElementNS(ns, 'path');
+                halo.setAttribute('d', el.d);
+                halo.setAttribute('fill', 'none');
+                halo.setAttribute('stroke', 'rgba(244, 114, 182, 0.55)');
+                halo.setAttribute('stroke-width', Math.max(4, baseW * strokeScale * 3.2).toFixed(2));
+                halo.setAttribute('stroke-linecap', 'round');
+                halo.setAttribute('stroke-linejoin', 'round');
+                grp.appendChild(halo);
+
+                const core = document.createElementNS(ns, 'path');
+                core.setAttribute('d', el.d);
+                core.setAttribute('fill', 'none');
+                core.setAttribute('stroke', 'rgba(236, 72, 153, 0.92)');
+                core.setAttribute('stroke-width', Math.max(1.2, baseW * strokeScale * 1.4).toFixed(2));
+                core.setAttribute('stroke-linecap', 'round');
+                core.setAttribute('stroke-linejoin', 'round');
+                grp.appendChild(core);
+            }
+        }
+    }
+
+    function clearEraserPreview(hideCursor) {
+        updateEraserTrail([]);
+        renderElementPreviewHighlight(null);
+        const circle = $('eraserCursorCircle');
+        if (hideCursor && circle) {
+            circle.setAttribute('cx', '-100');
+            circle.setAttribute('cy', '-100');
+        }
+        const svg = $('eraserPreviewSvg');
+        if (hideCursor && svg && !state.eraserMode) {
+            svg.classList.add('hidden');
+        }
+    }
+
     function bindEraserCanvasEvents(container) {
         let isErasing = false;
         let pendingElementBatch = new Map(); // layerKey -> Set(id)
+        let brushScreenPts = [];
 
         const hitElementsAt = (clientX, clientY) => {
             const targets = getTargetEntriesForEraser();
@@ -647,6 +750,17 @@
             return hits;
         };
 
+        const addScreenPoint = (clientX, clientY) => {
+            const rect = container.getBoundingClientRect();
+            const x = clientX - rect.left;
+            const y = clientY - rect.top;
+            const last = brushScreenPts[brushScreenPts.length - 1];
+            if (!last || Math.hypot(x - last[0], y - last[1]) >= 2) {
+                brushScreenPts.push([x, y]);
+            }
+            updateEraserTrail(brushScreenPts);
+        };
+
         const startAt = (clientX, clientY) => {
             if (!state.eraserMode) return;
             const targets = getTargetEntriesForEraser();
@@ -654,6 +768,7 @@
                 showToast(state.eraserScope === 'visible' ? '目前無顯示中的圖層可擦除' : '請先載入圖資 PDF');
                 return;
             }
+            updateEraserCursor(clientX, clientY);
             isErasing = true;
             if (state.eraserDeleteMode === 'element') {
                 pendingElementBatch = new Map();
@@ -661,19 +776,13 @@
                 for (const h of hits) {
                     if (!pendingElementBatch.has(h.entry.key)) pendingElementBatch.set(h.entry.key, new Set());
                     pendingElementBatch.get(h.entry.key).add(h.id);
-                    const liveDel = state.eraserHistory.getLayerDeletedSet(h.entry.key);
-                    for (const id of pendingElementBatch.get(h.entry.key)) liveDel.add(id);
-                    if (h.entry.activeRenderMode === 'vector_svg' && h.entry.svgEl) {
-                        const ds = Georef.rebuildGroupedPathsD(h.entry.vectorData, liveDel);
-                        h.entry.svgEl.querySelectorAll('path[data-group-idx]').forEach(p => {
-                            const idx = Number(p.getAttribute('data-group-idx'));
-                            if (Number.isFinite(idx) && ds[idx] !== undefined) p.setAttribute('d', ds[idx]);
-                        });
-                    }
                 }
+                renderElementPreviewHighlight(pendingElementBatch);
                 return;
             }
-            // Brush mask mode
+            // Brush mask mode: keep soft pink trail preview visible until release
+            brushScreenPts = [];
+            addScreenPoint(clientX, clientY);
             state.activeBrushDraft.clear();
             for (const entry of targets) {
                 const pt = clientPointToEntryPixel(entry, clientX, clientY);
@@ -688,29 +797,24 @@
                     radius: Number(Math.max(0.5, rPdf).toFixed(2)),
                     points: [[Number(pt.px.toFixed(2)), Number(pt.py.toFixed(2))]]
                 });
-                if (entry.activeRenderMode === 'vector_svg') refreshEntrySvgEraser(entry);
             }
         };
 
         const moveAt = (clientX, clientY) => {
             if (!isErasing || !state.eraserMode) return;
+            updateEraserCursor(clientX, clientY);
             if (state.eraserDeleteMode === 'element') {
                 const hits = hitElementsAt(clientX, clientY);
+                let added = false;
                 for (const h of hits) {
                     if (!pendingElementBatch.has(h.entry.key)) pendingElementBatch.set(h.entry.key, new Set());
-                    pendingElementBatch.get(h.entry.key).add(h.id);
-                    const liveDel = state.eraserHistory.getLayerDeletedSet(h.entry.key);
-                    for (const id of pendingElementBatch.get(h.entry.key)) liveDel.add(id);
-                    if (h.entry.activeRenderMode === 'vector_svg' && h.entry.svgEl) {
-                        const ds = Georef.rebuildGroupedPathsD(h.entry.vectorData, liveDel);
-                        h.entry.svgEl.querySelectorAll('path[data-group-idx]').forEach(p => {
-                            const idx = Number(p.getAttribute('data-group-idx'));
-                            if (Number.isFinite(idx) && ds[idx] !== undefined) p.setAttribute('d', ds[idx]);
-                        });
-                    }
+                    const s = pendingElementBatch.get(h.entry.key);
+                    if (!s.has(h.id)) { s.add(h.id); added = true; }
                 }
+                if (added) renderElementPreviewHighlight(pendingElementBatch);
                 return;
             }
+            addScreenPoint(clientX, clientY);
             for (const [k, stroke] of state.activeBrushDraft.entries()) {
                 const entry = state.layerEntries.get(k);
                 if (!entry) continue;
@@ -721,13 +825,13 @@
                 const minDist = Math.max(0.4, stroke.radius * 0.22);
                 if (last && Math.hypot(x - last[0], y - last[1]) < minDist) continue;
                 stroke.points.push([x, y]);
-                if (entry.activeRenderMode === 'vector_svg') refreshEntrySvgEraser(entry);
             }
         };
 
         const finishErase = () => {
             if (!isErasing) return;
             isErasing = false;
+            brushScreenPts = [];
             if (state.eraserDeleteMode === 'element') {
                 const batch = [];
                 for (const [layerKey, idSet] of pendingElementBatch.entries()) {
@@ -735,6 +839,7 @@
                 }
                 pendingElementBatch = new Map();
                 const res = state.eraserHistory.recordElementBatch(batch);
+                clearEraserPreview(false);
                 refreshAffectedEntries(res.affectedLayerKeys);
             } else {
                 const batch = [];
@@ -743,6 +848,7 @@
                 }
                 state.activeBrushDraft.clear();
                 const res = state.eraserHistory.recordBrushBatch(batch);
+                clearEraserPreview(false);
                 refreshAffectedEntries(res.affectedLayerKeys);
             }
             syncEraserControlsUi();
@@ -751,9 +857,11 @@
 
         const cancelActive = () => {
             isErasing = false;
+            brushScreenPts = [];
             pendingElementBatch = new Map();
             const keys = Array.from(state.activeBrushDraft.keys());
             state.activeBrushDraft.clear();
+            clearEraserPreview(true);
             refreshAffectedEntries(keys);
         };
 
@@ -763,6 +871,24 @@
             e.stopPropagation();
             startAt(e.clientX, e.clientY);
         }, true);
+        container.addEventListener('mousemove', (e) => {
+            if (!state.eraserMode || isErasing) return;
+            updateEraserCursor(e.clientX, e.clientY);
+            if (state.eraserDeleteMode === 'element') {
+                const hits = hitElementsAt(e.clientX, e.clientY);
+                const hoverMap = new Map();
+                for (const h of hits) {
+                    if (!hoverMap.has(h.entry.key)) hoverMap.set(h.entry.key, new Set());
+                    hoverMap.get(h.entry.key).add(h.id);
+                }
+                renderElementPreviewHighlight(hoverMap);
+            } else {
+                renderElementPreviewHighlight(null);
+            }
+        });
+        container.addEventListener('mouseleave', () => {
+            if (!isErasing && state.eraserMode) clearEraserPreview(true);
+        });
         window.addEventListener('mousemove', (e) => {
             if (isErasing) {
                 e.preventDefault();
@@ -792,14 +918,17 @@
     function setEraserMode(enabled) {
         state.eraserMode = Boolean(enabled);
         $('eraserBar').classList.toggle('hidden', !state.eraserMode);
+        const svg = $('eraserPreviewSvg');
         if (state.eraserMode) {
             state.rectSelectMode = false;
             state.map.dragging.disable();
-            state.map.getContainer().style.cursor = 'cell';
+            state.map.getContainer().style.cursor = 'none';
             $('draftBar').classList.add('hidden');
+            if (svg) svg.classList.remove('hidden');
             syncEraserControlsUi();
         } else {
             state.map.dragging.enable();
+            clearEraserPreview(true);
             if (!state.rectSelectMode && state.drawCtrl && state.drawCtrl.getMode() === 'view') {
                 state.map.getContainer().style.cursor = '';
             }
@@ -835,20 +964,22 @@
             const b = Georef.getTaipowerSheetBounds(sc);
             if (!b) continue;
             const c = b.corners;
+            const outerW = Number((2.2 * state.gridWeightScale).toFixed(2));
+            const innerW = Number((1.0 * state.gridWeightScale).toFixed(2));
             L.polygon([[c.SW.lat, c.SW.lng], [c.SE.lat, c.SE.lng], [c.NE.lat, c.NE.lng], [c.NW.lat, c.NW.lng]], {
-                color: '#ef4444', weight: 2.2, opacity: 0.85, fill: false, interactive: false
+                color: '#ef4444', weight: outerW, opacity: 0.85, fill: false, interactive: false
             }).addTo(state.gridGroup);
 
             const { minX, minY, maxX, maxY } = b.twd67Bounds;
             for (let i = 1; i < 8; i++) {
                 const x = minX + i * 100;
                 const p0 = Georef.twd67ToWgs84(x, minY), p1 = Georef.twd67ToWgs84(x, maxY);
-                L.polyline([[p0.lat, p0.lng], [p1.lat, p1.lng]], { color: '#ef4444', weight: 1, opacity: 0.35, dashArray: '4 4', interactive: false }).addTo(state.gridGroup);
+                L.polyline([[p0.lat, p0.lng], [p1.lat, p1.lng]], { color: '#ef4444', weight: innerW, opacity: 0.35, dashArray: '4 4', interactive: false }).addTo(state.gridGroup);
             }
             for (let j = 1; j < 5; j++) {
                 const y = minY + j * 100;
                 const p0 = Georef.twd67ToWgs84(minX, y), p1 = Georef.twd67ToWgs84(maxX, y);
-                L.polyline([[p0.lat, p0.lng], [p1.lat, p1.lng]], { color: '#ef4444', weight: 1, opacity: 0.35, dashArray: '4 4', interactive: false }).addTo(state.gridGroup);
+                L.polyline([[p0.lat, p0.lng], [p1.lat, p1.lng]], { color: '#ef4444', weight: innerW, opacity: 0.35, dashArray: '4 4', interactive: false }).addTo(state.gridGroup);
             }
             L.marker([c.NW.lat, c.NW.lng], {
                 interactive: false,
@@ -1438,9 +1569,9 @@
             $('chkInvertDark').checked = cfg.invertForDarkMap;
             hasCfg = true;
         }
-        if (typeof cfg.cropInnerGrid === 'boolean') {
-            state.cropInnerGrid = cfg.cropInnerGrid;
-            $('chkCropGrid').checked = cfg.cropInnerGrid;
+        state.cropInnerGrid = true;
+        if (typeof cfg.gridWeightScale === 'number') {
+            setGridWeightScale(cfg.gridWeightScale, false);
             hasCfg = true;
         }
         if (typeof cfg.basemap === 'string' && state.baseLayers[cfg.basemap]) {
@@ -1622,7 +1753,8 @@
                 sheetCode: state.sheetCode,
                 pdfRef: active ? active.pdfRefName : null,
                 renderMode: state.renderMode,
-                cropInnerGrid: state.cropInnerGrid,
+                cropInnerGrid: true,
+                gridWeightScale: state.gridWeightScale,
                 transparentWhite: state.transparentWhite,
                 invertForDarkMap: state.invertForDarkMap,
                 basemap: state.activeBaseKey,
@@ -1658,13 +1790,8 @@
             }
             saveDraftConfig();
         });
-        $('chkCropGrid').addEventListener('change', (e) => {
-            state.cropInnerGrid = e.target.checked;
-            for (const entry of state.layerEntries.values()) {
-                if (!entry.activeAffine || entry.activeAffine.method === 'sheet_four_corner_affine') {
-                    alignEntryToSheetCode(entry, entry.sheetCode, false);
-                }
-            }
+        $('rngGridWeight').addEventListener('input', (e) => {
+            setGridWeightScale(e.target.value, true);
             saveDraftConfig();
         });
         $('chkShowGrid').addEventListener('change', (e) => {
@@ -1840,6 +1967,8 @@
         $('rngEraserSize').addEventListener('input', (e) => {
             state.eraserBrushPx = Number(e.target.value);
             $('eraserSizeVal').textContent = `${state.eraserBrushPx}px`;
+            const circle = $('eraserCursorCircle');
+            if (circle) circle.setAttribute('r', (Math.max(4, state.eraserBrushPx / 2)).toFixed(1));
         });
         $('btnEraserUndo').addEventListener('click', () => {
             const res = state.eraserHistory.undo();
@@ -1992,6 +2121,7 @@
         syncActiveQuickControls();
         syncEraserControlsUi();
         setMaxSheetsPerBatch(state.maxSheetsPerBatch, false);
+        setGridWeightScale(state.gridWeightScale, false);
         const loaded = await tryLoadPrivateFromQuery();
         if (!loaded) {
             state.sheetCode = 'B5989';

@@ -957,6 +957,7 @@
             `<defs>${clipDef}${maskDef}</defs>` +
             `<g transform="matrix(${A.toFixed(6)} ${B.toFixed(6)} ${C.toFixed(6)} ${D.toFixed(6)} ${E.toFixed(4)} ${F.toFixed(4)})">` +
             `<g${crop ? ` clip-path="url(#${escapeAttr(cropId)})"` : ''} mask="url(#${escapeAttr(maskId)})">${pathsMarkup}</g>` +
+            `<g${crop ? ` clip-path="url(#${escapeAttr(cropId)})"` : ''} class="js-eraser-element-preview" pointer-events="none"></g>` +
             `</g></svg>`;
 
         return { markup, wgs84Bounds: xform.wgs84Bounds, outW: xform.outW, outH: xform.outH, transform: xform };

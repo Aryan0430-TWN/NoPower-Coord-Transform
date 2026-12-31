@@ -432,6 +432,37 @@ async function main() {
         assert.match(appJs, /nopower_overlay_max_sheets/);
     });
 
+    await test('8.7 Mandatory 8x5 inner-grid crop (toggle removed) & persisted grid line weight slider', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+
+        assert.doesNotMatch(html, /chkCropGrid/);
+        assert.doesNotMatch(appJs, /chkCropGrid/);
+        assert.match(html, /id="rngGridWeight"/);
+        assert.match(html, /id="gridWeightVal"/);
+        assert.match(appJs, /nopower_overlay_grid_weight/);
+        assert.match(appJs, /gridWeightScale/);
+    });
+
+    await test('8.8 Soft pink translucent eraser preview elements & element highlight group configured', () => {
+        const fs = require('fs');
+        const path = require('path');
+        const html = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'index.html'), 'utf8');
+        const geoJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'georef-affine.js'), 'utf8');
+        const appJs = fs.readFileSync(path.join(__dirname, '..', 'map-overlay-draw', 'js', 'app.js'), 'utf8');
+
+        assert.match(html, /id="eraserPreviewSvg"/);
+        assert.match(html, /id="eraserTrailPath"/);
+        assert.match(html, /id="eraserCursorCircle"/);
+        assert.match(html, /rgba\(244,\s*114,\s*182/);
+        assert.match(geoJs, /js-eraser-element-preview/);
+        assert.match(appJs, /renderElementPreviewHighlight/);
+        assert.match(appJs, /updateEraserCursor/);
+        assert.match(appJs, /updateEraserTrail/);
+    });
+
     console.log(`\n=== Summary: ${passed} passed, ${failed} failed ===`);
     if (failed > 0) process.exit(1);
 }

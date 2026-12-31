@@ -48,6 +48,10 @@
         <main class="map-workspace">
             <div id="leafletMap" class="leaflet-map-el" aria-label="公司圖資疊圖與繪圖地圖"></div>
             <div id="dropOverlay" class="drop-overlay hidden">放開以匯入多張圖資 PDF（自動辨識圖號與主題）</div>
+            <svg id="eraserPreviewSvg" class="eraser-preview-svg hidden" aria-hidden="true">
+                <path id="eraserTrailPath" fill="none" stroke="rgba(244, 114, 182, 0.42)" stroke-linecap="round" stroke-linejoin="round"></path>
+                <circle id="eraserCursorCircle" cx="-100" cy="-100" r="9" fill="rgba(244, 114, 182, 0.28)" stroke="rgba(236, 72, 153, 0.88)" stroke-width="1.6" stroke-dasharray="4 3"></circle>
+            </svg>
 
             <!-- Collapsible Overlay Control Card -->
             <aside id="overlayPanel" class="overlay-panel glass-surface" aria-label="PDF 疊圖與圖號對位控制">
@@ -86,8 +90,12 @@
                     <div class="checks-row">
                         <label class="chk-chip"><input type="checkbox" id="chkTransparentWhite" checked> 白底去背</label>
                         <label class="chk-chip"><input type="checkbox" id="chkInvertDark"> 反白(衛星)</label>
-                        <label class="chk-chip"><input type="checkbox" id="chkCropGrid" checked> 裁切 8×5 內框</label>
                         <label class="chk-chip"><input type="checkbox" id="chkShowGrid" checked> 圖號格線</label>
+                    </div>
+                    <div class="slider-row">
+                        <span>格線粗細</span>
+                        <input type="range" id="rngGridWeight" min="0.5" max="4.0" step="0.1" value="1.0" aria-label="圖號格線粗細">
+                        <span id="gridWeightVal" class="mono">1.0x</span>
                     </div>
                     <div class="panel-head-row" style="margin-top:2px;">
                         <span class="note-text">主題圖層（可個別調整）</span>

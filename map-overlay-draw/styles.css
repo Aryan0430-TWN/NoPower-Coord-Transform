@@ -454,6 +454,15 @@ html, body {
     z-index: 820;
     pointer-events: none;
 }
+.eraser-preview-svg {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    pointer-events: none;
+    z-index: 480;
+    overflow: hidden;
+}
 
 /* Multi-layer Theme List */
 .theme-layer-list {
